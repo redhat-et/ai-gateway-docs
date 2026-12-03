@@ -54,7 +54,7 @@
 
 **Use cases enabled:** UC-1 (simple completion, internal), UC-2 (SSE streaming)
 
-> **[View Phase 1 Interactive Visualization](https://noyitz.github.io/ai-gateway-docs/responses-api/phases/phase1.html)**
+> **[View Phase 1 Interactive Visualization](https://redhat-et.github.io/ai-gateway-docs/responses-api/phases/phase1.html)**
 
 ```
   Client
@@ -121,7 +121,7 @@
 
 **Use cases enabled:** UC-3 (simple completion, external), UC-4 (input guardrails on Responses format)
 
-> **[View Phase 2 Interactive Visualization](https://noyitz.github.io/ai-gateway-docs/responses-api/phases/phase2.html)**
+> **[View Phase 2 Interactive Visualization](https://redhat-et.github.io/ai-gateway-docs/responses-api/phases/phase2.html)**
 
 ```
   Client
@@ -190,7 +190,7 @@
 
 **Use cases enabled:** UC-5 (multi-turn with previous_response_id), UC-6 (MCP tool calling), UC-7 (function tool round-trip), UC-8 (response store), UC-9 (output guardrails per iteration)
 
-> **[View Phase 3 Interactive Visualization](https://noyitz.github.io/ai-gateway-docs/responses-api/phases/phase3.html)**
+> **[View Phase 3 Interactive Visualization](https://redhat-et.github.io/ai-gateway-docs/responses-api/phases/phase3.html)**
 
 ```
   Client
@@ -278,7 +278,7 @@
 
 **Use cases enabled:** UC-10 (inline body inspection, lower latency)
 
-> **[View Phase 4 Interactive Visualization](https://noyitz.github.io/ai-gateway-docs/responses-api/phases/phase4.html)**
+> **[View Phase 4 Interactive Visualization](https://redhat-et.github.io/ai-gateway-docs/responses-api/phases/phase4.html)**
 
 | Task | Where |
 |------|-------|
@@ -295,7 +295,7 @@
 
 **Use cases enabled:** UC-11 (file_search/RAG), UC-12 (web_search), UC-13 (code_interpreter), UC-14 (Conversations API), UC-15 (Files + Vector Stores), UC-16 (background processing), UC-17 (multi-tenancy), UC-18 (compaction)
 
-> **[View Phase 5 Interactive Visualization](https://noyitz.github.io/ai-gateway-docs/responses-api/phases/phase5.html)**
+> **[View Phase 5 Interactive Visualization](https://redhat-et.github.io/ai-gateway-docs/responses-api/phases/phase5.html)**
 
 | Task | Where |
 |------|-------|
@@ -313,7 +313,7 @@
 
 **Use cases enabled:** UC-19 (native Praxis agentic loop), UC-20 (MCP gateway in Praxis)
 
-> **[View Phase 6 Interactive Visualization](https://noyitz.github.io/ai-gateway-docs/responses-api/phases/phase6.html)**
+> **[View Phase 6 Interactive Visualization](https://redhat-et.github.io/ai-gateway-docs/responses-api/phases/phase6.html)**
 
 | Component | Current | Target |
 |-----------|---------|--------|
@@ -460,8 +460,8 @@
 | RFC: AI Plugin Concept | https://github.com/danielezonca/ai-gateway-docs/blob/responses-api-wip/responses-api/rfc-ai-plugin-concept.md |
 | Agentic Loop Phases | https://github.com/danielezonca/ai-gateway-docs/blob/responses-api-wip/responses-api/responses-api-agentic-loop.md |
 | Unified Plugin Catalog | https://github.com/danielezonca/ai-gateway-docs/blob/responses-api-wip/responses-api/agentic-loop-plugins.md |
-| Responses API Flow Visualizer | https://noyitz.github.io/ai-gateway-docs/responses-api/ |
-| AI Gateway Flow Visualizer | https://noyitz.github.io/ai-gateway-docs/ai-gateway-flow.html |
+| Responses API Flow Visualizer | https://redhat-et.github.io/ai-gateway-docs/responses-api/ |
+| AI Gateway Flow Visualizer | https://redhat-et.github.io/ai-gateway-docs/ai-gateway-flow.html |
 
 ### API References
 

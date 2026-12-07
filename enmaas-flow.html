@@ -123,7 +123,7 @@ body.light .steps-section::-webkit-scrollbar-thumb,body.light .insp-section::-we
     <h1>EnMaaS AI Gateway<br><span class="grad">MaaS in Action</span></h1>
     <p class="sub">Interactive animated architecture flow<br>for the EnMaaS Praxis gateway, filters &amp; metering</p>
     <div class="stats">
-      <div class="stat blue">7 Flows</div>
+      <div class="stat blue">8 Flows</div>
       <div class="stat green">3 Backends</div>
       <div class="stat orange">OpenAI · Vertex · IBM</div>
       <div class="stat purple">Overlay-driven Praxis</div>
@@ -144,6 +144,7 @@ body.light .steps-section::-webkit-scrollbar-thumb,body.light .insp-section::-we
     <select id="flow-select">
       <option value="luna">Luna &rarr; OpenAI (:8081)</option>
       <option value="daybreak">Daybreak &rarr; OpenAI (:8081) &middot; proposed</option>
+      <option value="daybreak-vault">Alternative &middot; Daybreak via Vault + PPE</option>
       <option value="opus">Opus &rarr; Vertex AI (:8084)</option>
       <option value="glm">GLM &rarr; IBM Curvebender (:8084)</option>
       <option value="deepseek">DeepSeek &rarr; IBM Curvebender (:8084)</option>
@@ -253,6 +254,8 @@ const N = {
   // PriceTag metering, its database and its dashboard are ET-added
   // components on top of the product, so they share the purple accent.
   maas:  { x: 745, y: 232, w: 205, h: 54, label: 'MaaS API', sublabel: ':8080 /…/api-keys/validate', color: '#f0883e', fs: 14 },
+  f_policy: { x: 745, y: 320, w: 205, h: 54, label: 'policy / PPE', sublabel: 'roles → credential delegate', color: '#d2a8ff', fs: 13, onlyFlow: 'daybreak-vault' },
+  vault: { x: 1010, y: 690, w: 220, h: 54, label: 'HashiCorp Vault', sublabel: 'alternative: openai/default + daybreak', color: '#e3b341', fs: 13, onlyFlow: 'daybreak-vault' },
   meter: { x: 745, y: 420, w: 205, h: 54, label: 'Metering Service', sublabel: 'PriceTag · entitlements + events', color: '#d2a8ff', et: true, fs: 13 },
   pg:    { x: 745, y: 560, w: 205, h: 50, label: 'PostgreSQL', sublabel: 'AWS RDS · enmaas-db (PG16)', color: '#d2a8ff', et: true, fs: 13 },
   dash:  { x: 745, y: 690, w: 205, h: 54, label: 'Metering Dashboard', sublabel: '/welcome · /dashboard', color: '#d2a8ff', et: true, fs: 13 },
@@ -288,6 +291,8 @@ const tips = {
   f_tusage: { t: 'token_usage_headers', d: 'Adds rate-limit-style headers (x-ratelimit-limit-*, x-ratelimit-remaining-*, x-ratelimit-reset) to the response so clients can see their remaining quota without a second API call.', dt: [['Phase','Response'],['Headers','x-ratelimit-* family']], links: [] },
   f_meter_post: { t: 'external_metering — usage event', d: 'After the response completes, POSTs a CloudEvents v1.0 usage event (user, model, prompt/completion/total tokens, cache split, status) to the metering service, which appends it to usage_events. Cost is frozen at insert time from model_pricing. At-least-once, idempotent per event_id.', dt: [['Post-response','POST /api/v1/events (CloudEvents 1.0)'],['type','inference.tokens.used'],['Idempotent','per event_id'],['Failure','logged; response unaffected']], links: [] },
   maas: { t: 'MaaS API', d: 'Owns API keys, groups, and subscriptions. Called by api_key_auth on cache miss to validate a key and return identity + subscription metadata. Shares the aigateway database with the metering service.', dt: [['Called by','Praxis api_key_auth (HTTP)'],['Endpoint','POST :8080/internal/v1/api-keys/validate'],['Returns','username, groups, subscription'],['Cached by Praxis','300s']], links: [['MaaS','https://github.com/opendatahub-io/models-as-a-service']] },
+  f_policy: { t: 'policy / PPE — alternative', d: 'Alternative path only: the Praxis policy filter evaluates subject roles and delegates to a secret manager. Not selected in the current Kubernetes Secret design.', dt: [['Status','alternative, not selected'],['Identity','subject.roles / claims'],['Credential','delegated by policy'],['Requires','policy filter in the chain']], links: [['Design issue','https://github.com/redhat-et/pricetag-metering/issues/174']] },
+  vault: { t: 'HashiCorp Vault — alternative', d: 'Alternative path only: Vault stores the provider keys and the PPE Vault delegator fetches the selected path. This adds a runtime secret-manager dependency and is not the selected design.', dt: [['Status','alternative, not selected'],['Paths','openai/default · openai/daybreak'],['Auth','AppRole / JWT'],['Trade-off','new secret-manager dependency']], links: [] },
   meter: { t: 'Metering Service', d: 'A Go service (stdlib net/http, raw SQL over lib/pq). It answers one pre-request PriceTag call for both entitlement/quota and per-user model policy, then ingests post-response CloudEvents usage events. It writes frozen-cost rows to PostgreSQL and maintains hourly rollups for the dashboard.', dt: [['Preflight','GET /…/entitlements/{feature}/value?model=…'],['Decision','hasAccess + model_allowed'],['Ingest','POST /api/v1/events'],['Enforcement','429 quota · 403 model policy']], links: [['pricetag-metering','https://github.com/redhat-et/pricetag-metering']] },
   pg: { t: 'PostgreSQL — AWS RDS', d: 'EnMaaS runs PostgreSQL on AWS RDS (identifier enmaas-db, PG 16, db.m7g.xlarge, Multi-AZ, encrypted, force_ssl). Database aigateway holds usage_events (append-only, frozen cost_usd), usage_hourly rollups, model_pricing, and api_keys (owned by maas-api). A metering_reader role serves the dashboard read replica.', dt: [['Engine','PostgreSQL 16 (AWS RDS)'],['Identifier','enmaas-db · Multi-AZ'],['Database','aigateway'],['Roles','aigateway · metering_reader'],['Cost','frozen at insert from model_pricing']], links: [] },
   dash: { t: 'Metering Dashboard', d: 'A same-origin SPA served by the metering-service binary. /welcome is the public onboarding page; /dashboard is session-authenticated and shows per-user, per-group, per-model and per-tool usage, cost, and a “Saved vs Hosted” KPI. The browser polls authenticated JSON APIs that query the read replica / hourly rollups.', dt: [['/welcome','public onboarding'],['/dashboard','authenticated usage'],['/manager','org / team view'],['Reads','read replica + usage_hourly rollups']], links: [] },
@@ -305,6 +310,16 @@ const daybreakTips = {
   f_cred: { t: 'credential_injection — alias-aware selection', d: 'Proposed extension: select the cluster credential by provider_key.alias. daybreak → OPENAI_DAYBREAK_API_KEY; no alias → the existing default OPENAI_API_KEY. Unknown alias or missing key fails closed with 503.', dt: [['Metadata','provider_key.alias'],['daybreak','OPENAI_DAYBREAK_API_KEY'],['default','OPENAI_API_KEY'],['Failure','503, never silent fallback']], links: [['Design issue','https://github.com/redhat-et/pricetag-metering/issues/174']] },
   openai: { t: 'OpenAI — Daybreak project', d: 'Proposed behavior: a Daybreak-entitled request reaches OpenAI with the Daybreak-enabled project key. Model access and budget are unchanged; only the upstream project key differs.', dt: [['Endpoint','api.openai.com:443'],['Credential','Bearer OPENAI_DAYBREAK_API_KEY'],['Entitlement','openai:daybreak'],['Scope','OpenAI requests only']], links: [] },
   f_meter_post: { t: 'external_metering — usage event with alias', d: 'Proposed behavior: the usage event carries provider_key_alias = daybreak so metering can attribute spend to the exact provider key. The alias rollup is additive; usage_hourly_key is unchanged.', dt: [['Event field','provider_key_alias'],['Example','daybreak'],['Rollup','usage_key_alias_hourly'],['Existing key','usage_hourly_key unchanged']], links: [['Design issue','https://github.com/redhat-et/pricetag-metering/issues/174']] },
+};
+
+// Alternative path: Vault + PPE. Kept only for comparison; this is not the
+// selected Kubernetes Secret design.
+const daybreakVaultTips = {
+  maas: { t: 'MaaS API — entitlements in the identity record', d: 'Alternative path: PPE needs the entitlement in the validated identity. This assumed the validate implementation returns entitlements (for example enmaas-api), not upstream ODH maas-api.', dt: [['Alternative','Vault + PPE'],['Requires','validate response with entitlements'],['Risk','environment must run enmaas-api'],['Not selected','K8s Secret design avoids this']], links: [] },
+  f_meter_pre: { t: 'external_metering — existing preflight', d: 'Alternative path: this call remains the model/quota preflight. It does not return the provider key alias; PPE selects the key from the entitlement in the identity record.', dt: [['Alternative','Vault + PPE'],['Decision','hasAccess + modelAllowed'],['Alias','selected by policy/PPE'],['Not selected','requires policy filter']], links: [] },
+  f_policy: { t: 'policy / PPE — conditional Vault delegation', d: 'Alternative path: PPE evaluates subject.roles, then fetches openai/daybreak or openai/default from Vault. This avoided the external_metering and credential_injection changes, but added Vault and PPE policy complexity.', dt: [['Alternative','Vault + PPE'],['Condition','subject.roles contains openai:daybreak'],['Fetch','Vault path openai/daybreak'],['Trade-off','new secret-manager dependency']], links: [] },
+  vault: { t: 'HashiCorp Vault — alternative store', d: 'Alternative path: Vault holds one key per alias. PPE fetches the selected path at request time. A production Vault needs HA, storage, unseal, auth, backup, and rotation.', dt: [['Alternative','Vault + PPE'],['Paths','openai/default · openai/daybreak'],['Auth','AppRole / JWT'],['Trade-off','new runtime dependency']], links: [] },
+  f_meter_post: { t: 'external_metering — usage event (Vault path)', d: 'Alternative limitation: the usage event does not naturally carry the Vault-selected alias unless the policy filter adds it. This path has weaker exact key attribution.', dt: [['Alternative','Vault + PPE'],['Alias source','policy/PPE'],['Attribution','not exact by default'],['Not selected','K8s path carries alias in event']], links: [] },
 };
 
 // The short tooltip above explains what a filter does; these longer notes
@@ -331,7 +346,9 @@ const filterWhy = {
 
 let overlayWasRunning = false, highlightKey = null;
 function showOverlay(key) {
-  const tip = (activeFlow === 'daybreak' && daybreakTips[key]) || tips[key], n = N[key];
+  const tip = (activeFlow === 'daybreak' && daybreakTips[key]) ||
+              (activeFlow === 'daybreak-vault' && daybreakVaultTips[key]) ||
+              tips[key], n = N[key];
   if (!tip) return;
   overlayWasRunning = running;
   highlightKey = key;
@@ -419,6 +436,7 @@ function ts(s) { return s * sc; }
 function drawBox(key) {
   const n = N[key], c = C();
   if (!n || n.type === 'boundary' || n.type === 'container') return;
+  if (n.onlyFlow && n.onlyFlow !== activeFlow) return;
   const x = tx(n.x), y = ty(n.y), w = ts(n.w), h = ts(n.h);
   const isA = activeNodes.has(key), hasBadge = badges[key] != null;
   ctx.save();
@@ -745,6 +763,7 @@ canvas.addEventListener('click', e => {
   const mx = (e.clientX - ox) / sc, my = (e.clientY - oy) / sc;
   for (const k of Object.keys(tips)) {
     const n = N[k];
+    if (n.onlyFlow && n.onlyFlow !== activeFlow) continue;
     if (mx >= n.x && mx <= n.x + n.w && my >= n.y && my <= n.y + n.h) {
       showOverlay(k);
       return;
@@ -756,6 +775,7 @@ canvas.addEventListener('mousemove', e => {
   let found = false;
   for (const k of Object.keys(tips)) {
     const n = N[k];
+    if (n.onlyFlow && n.onlyFlow !== activeFlow) continue;
     if (mx >= n.x && mx <= n.x + n.w && my >= n.y && my <= n.y + n.h) { found = true; break; }
   }
   canvas.style.cursor = found ? 'pointer' : 'default';
@@ -940,8 +960,8 @@ function setInspPhase(phase) {
 
 function initInspector() {
   setInspPhase('request');
-  if (activeFlow === 'luna' || activeFlow === 'daybreak') {
-    const model = activeFlow === 'daybreak' ? 'gpt-5.4' : 'gpt-5.6-luna';
+  if (activeFlow === 'luna' || activeFlow === 'daybreak' || activeFlow === 'daybreak-vault') {
+    const model = activeFlow === 'daybreak' || activeFlow === 'daybreak-vault' ? 'gpt-5.4' : 'gpt-5.6-luna';
     inspHeaders = [
       { v: 'POST /v1/chat/completions', s: 'keep', id: 'h-path' },
       { v: 'Authorization: Bearer sk-enmaas-…', s: 'keep', id: 'h-key' },
@@ -1109,6 +1129,25 @@ function inspStepDaybreak(stepNum) {
       break;
     case 16: inspStepLabel = '⑯ load_balancer: TLS SNI (OpenAI)'; break;
     default: inspStepLuna(stepNum - 2);
+  }
+}
+
+function inspStepDaybreakVault(stepNum) {
+  if (stepNum <= 12) {
+    inspStepLuna(stepNum);
+    if (stepNum === 4) inspStepLabel = '④ → MaaS API: validate key + entitlements';
+    if (stepNum === 5) inspStepLabel = '⑤ Key valid — identity + subject.roles';
+    return;
+  }
+  switch (stepNum) {
+    case 13: inspStepLabel = '⑬ policy/PPE checks subject.roles for openai:daybreak'; break;
+    case 14: inspStepLabel = '⑭ policy/PPE → Vault: fetch openai/daybreak'; break;
+    case 15: inspStepLabel = '⑮ Vault returns the Daybreak project key'; break;
+    case 16: inspStepLabel = '⑯ policy/PPE attaches Authorization from Vault'; break;
+    case 17: inspStepLabel = '⑰ load_balancer: TLS SNI (OpenAI)'; break;
+    case 18: inspStepLabel = '⑱ → OpenAI (TLS :443)'; break;
+    case 19: inspStepLabel = '⑲ OpenAI responds 200 (Daybreak project)'; openaiResponse(); break;
+    default: inspStepLuna(stepNum - 3);
   }
 }
 
@@ -1338,6 +1377,7 @@ function inspStep(stepNum) {
   else if (activeFlow === 'opus') inspStepOpus(stepNum);
   else if (activeFlow === 'glm' || activeFlow === 'deepseek') inspStepGlm(stepNum);
   else if (activeFlow === 'daybreak') inspStepDaybreak(stepNum);
+  else if (activeFlow === 'daybreak-vault') inspStepDaybreakVault(stepNum);
   else inspStepLuna(stepNum);
   renderInsp();
 }
@@ -1389,17 +1429,46 @@ const flowDaybreak = [
   { t: '11. external_metering → metering (entitlement + quota)', mode: 'arrow', f: 'f_meter_pre', to: 'meter', c: '#58a6ff', num: 11, fromRight: true, toLeft: true, yOff: -10 },
   { t: '12. Metering resolves roles + per-person overrides', mode: 'lightup', target: 'meter', badge: 12 },
   { t: '13. Metering returns providerKeyAliases: { openai: daybreak }', mode: 'arrow', f: 'meter', to: 'f_meter_pre', c: '#3fb950', num: 13, fromLeft: true, toRight: true, yOff: 10 },
-  { t: '14. external_metering publishes provider_key.alias = daybreak', mode: 'lightup', target: 'f_meter_pre', badge: 14 },
-  { t: '15. credential_injection selects OPENAI_DAYBREAK_API_KEY + Host', mode: 'lightup', target: 'f_cred', badge: 15 },
+  { t: '14. [Praxis change] external_metering publishes provider_key.alias = daybreak', mode: 'lightup', target: 'f_meter_pre', badge: 14 },
+  { t: '15. [Praxis change] credential_injection selects OPENAI_DAYBREAK_API_KEY + Host', mode: 'lightup', target: 'f_cred', badge: 15 },
   { t: '16. load_balancer: TLS SNI (OpenAI)', mode: 'lightup', target: 'f_lb', badge: 16 },
   { t: '17. Praxis → OpenAI (TLS 443)', mode: 'arrow', f: 'f_lb', to: 'openai', c: '#58a6ff', num: 17, numT: 0.03, fromRight: true, toLeft: true },
   { t: '18. OpenAI responds 200 (Daybreak project)', mode: 'arrow', f: 'openai', to: 'f_tcount', c: '#3fb950', num: 18, numT: 0.97, fromLeft: true, toRight: true },
   { t: '19. token_count: parse OpenAI usage', mode: 'lightup', target: 'f_tcount', badge: 19 },
   { t: '20. token_usage_headers: x-ratelimit-* on response', mode: 'lightup', target: 'f_tusage', badge: 20 },
-  { t: '21. external_metering: POST event with provider_key_alias=daybreak', mode: 'arrow', f: 'f_meter_post', to: 'meter', c: '#3fb950', num: 21, fromRight: true, toLeft: true, yOff: 10 },
+  { t: '21. [Praxis change] external_metering: POST event with provider_key_alias=daybreak', mode: 'arrow', f: 'f_meter_post', to: 'meter', c: '#3fb950', num: 21, fromRight: true, toLeft: true, yOff: 10 },
   { t: '22. Metering → RDS (usage_events with key alias)', mode: 'arrow', f: 'meter', to: 'pg', c: '#3fb950', num: 22, fromBottom: true, toTop: true },
   { t: '23. Response back through the listener', mode: 'arrow', f: 'f_tusage', to: 'lsn', c: '#3fb950', num: 23, fromLeft: true, toLeft: true, waypoints: [{ x: 160, y: 771 }, { x: 160, y: 158 }], yOff: 10 },
   { t: '24. Response to client (OpenAI format)', mode: 'arrow', f: 'lsn', to: 'user', c: '#3fb950', num: 24, fromLeft: true, toRight: true, yOff: 8 },
+];
+
+// Alternative: Vault + PPE. Kept for comparison; not the selected design.
+const flowDaybreakVault = [
+  { t: '1. Client → POST /v1/chat/completions (:8081)', mode: 'arrow', f: 'clients', to: 'lsn', c: '#58a6ff', num: 1, fromRight: true, toLeft: true },
+  { t: '2. Request enters the OpenAI filter chain', mode: 'arrow', f: 'lsn', to: 'f_auth', c: '#58a6ff', num: 2, glow: 'reqF', fromBottom: true, toTop: true },
+  { t: '3. api_key_auth: extract Bearer key', mode: 'lightup', target: 'f_auth', badge: 3 },
+  { t: '4. Praxis → MaaS API (validate + entitlements)', mode: 'arrow', f: 'f_auth', to: 'maas', c: '#58a6ff', num: 4, fromRight: true, toLeft: true, yOff: -8 },
+  { t: '5. Identity + subject.roles returned (enmaas-api)', mode: 'arrow', f: 'maas', to: 'f_auth', c: '#58a6ff', num: 5, fromLeft: true, toRight: true, yOff: 8 },
+  { t: '6. reject_upgrade: HTTP upgrade not present', mode: 'lightup', target: 'f_reject', badge: 6 },
+  { t: '7. identity_header_guard: strip forged headers', mode: 'lightup', target: 'f_guard', badge: 7 },
+  { t: '8. model_to_header: body.model → X-Model', mode: 'lightup', target: 'f_mth', badge: 8 },
+  { t: '9. intelligent_route: OpenAI model candidate', mode: 'lightup', target: 'f_mtp', badge: 9 },
+  { t: '10. intelligent_route: overlay candidate → openai cluster', mode: 'lightup', target: 'f_router', badge: 10 },
+  { t: '11. external_metering → metering (model + quota)', mode: 'arrow', f: 'f_meter_pre', to: 'meter', c: '#58a6ff', num: 11, fromRight: true, toLeft: true, yOff: -10 },
+  { t: '12. Model allowed + quota available', mode: 'arrow', f: 'meter', to: 'f_meter_pre', c: '#3fb950', num: 12, fromLeft: true, toRight: true, yOff: 10 },
+  { t: '13. policy/PPE checks subject.roles for openai:daybreak', mode: 'lightup', target: 'f_policy', badge: 13 },
+  { t: '14. policy/PPE → Vault: fetch openai/daybreak', mode: 'arrow', f: 'f_policy', to: 'vault', c: '#d2a8ff', num: 14, fromRight: true, toLeft: true },
+  { t: '15. Vault returns the Daybreak project key', mode: 'arrow', f: 'vault', to: 'f_policy', c: '#3fb950', num: 15, fromLeft: true, toRight: true, yOff: 8 },
+  { t: '16. policy/PPE attaches Authorization from Vault', mode: 'lightup', target: 'f_policy', badge: 16 },
+  { t: '17. load_balancer: TLS SNI (OpenAI)', mode: 'lightup', target: 'f_lb', badge: 17 },
+  { t: '18. Praxis → OpenAI (TLS 443)', mode: 'arrow', f: 'f_lb', to: 'openai', c: '#58a6ff', num: 18, numT: 0.03, fromRight: true, toLeft: true },
+  { t: '19. OpenAI responds 200 (Daybreak project)', mode: 'arrow', f: 'openai', to: 'f_tcount', c: '#3fb950', num: 19, numT: 0.97, fromLeft: true, toRight: true },
+  { t: '20. token_count: parse OpenAI usage', mode: 'lightup', target: 'f_tcount', badge: 20 },
+  { t: '21. token_usage_headers: x-ratelimit-* on response', mode: 'lightup', target: 'f_tusage', badge: 21 },
+  { t: '22. external_metering: POST usage event (alias not exact)', mode: 'arrow', f: 'f_meter_post', to: 'meter', c: '#3fb950', num: 22, fromRight: true, toLeft: true, yOff: 10 },
+  { t: '23. Metering → RDS (usage_events; alias unknown)', mode: 'arrow', f: 'meter', to: 'pg', c: '#3fb950', num: 23, fromBottom: true, toTop: true },
+  { t: '24. Response back through the listener', mode: 'arrow', f: 'f_tusage', to: 'lsn', c: '#3fb950', num: 24, fromLeft: true, toLeft: true, waypoints: [{ x: 160, y: 771 }, { x: 160, y: 158 }], yOff: 10 },
+  { t: '25. Response to client (OpenAI format)', mode: 'arrow', f: 'lsn', to: 'user', c: '#3fb950', num: 25, fromLeft: true, toRight: true, yOff: 8 },
 ];
 
 const flowOpus = [
@@ -1483,9 +1552,9 @@ const flowQuota = [
 // Same wire path as GLM, different hosted model.
 const flowDeepseek = flowGlm.map(s => ({ ...s, t: s.t.replace(/GLM/g, 'DeepSeek') }));
 
-const flowMap = { luna: flowLuna, daybreak: flowDaybreak, opus: flowOpus, glm: flowGlm, deepseek: flowDeepseek, auth: flowAuth, quota: flowQuota };
-const flowLabels = { luna: 'Luna → OpenAI (:8081)', daybreak: 'Daybreak → OpenAI (:8081) · proposed', opus: 'Opus → Vertex AI (:8084)', glm: 'GLM → IBM Curvebender (:8084)', deepseek: 'DeepSeek → IBM Curvebender (:8084)', auth: 'Auth Failure (401)', quota: 'Quota Exhausted (429)' };
-const flowOrder = ['luna', 'daybreak', 'opus', 'glm', 'deepseek', 'auth', 'quota'];
+const flowMap = { luna: flowLuna, daybreak: flowDaybreak, 'daybreak-vault': flowDaybreakVault, opus: flowOpus, glm: flowGlm, deepseek: flowDeepseek, auth: flowAuth, quota: flowQuota };
+const flowLabels = { luna: 'Luna → OpenAI (:8081)', daybreak: 'Daybreak → OpenAI (:8081) · proposed', 'daybreak-vault': 'Alternative · Daybreak via Vault + PPE', opus: 'Opus → Vertex AI (:8084)', glm: 'GLM → IBM Curvebender (:8084)', deepseek: 'DeepSeek → IBM Curvebender (:8084)', auth: 'Auth Failure (401)', quota: 'Quota Exhausted (429)' };
+const flowOrder = ['luna', 'daybreak', 'daybreak-vault', 'opus', 'glm', 'deepseek', 'auth', 'quota'];
 let flow = flowLuna;
 
 function updateTitle() {

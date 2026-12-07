@@ -123,7 +123,7 @@ body.light .steps-section::-webkit-scrollbar-thumb,body.light .insp-section::-we
     <h1>EnMaaS AI Gateway<br><span class="grad">MaaS in Action</span></h1>
     <p class="sub">Interactive animated architecture flow<br>for the EnMaaS Praxis gateway, filters &amp; metering</p>
     <div class="stats">
-      <div class="stat blue">6 Flows</div>
+      <div class="stat blue">7 Flows</div>
       <div class="stat green">3 Backends</div>
       <div class="stat orange">OpenAI · Vertex · IBM</div>
       <div class="stat purple">Overlay-driven Praxis</div>
@@ -143,6 +143,7 @@ body.light .steps-section::-webkit-scrollbar-thumb,body.light .insp-section::-we
   <div class="flow-bar">
     <select id="flow-select">
       <option value="luna">Luna &rarr; OpenAI (:8081)</option>
+      <option value="daybreak">Daybreak &rarr; OpenAI (:8081) &middot; proposed</option>
       <option value="opus">Opus &rarr; Vertex AI (:8084)</option>
       <option value="glm">GLM &rarr; IBM Curvebender (:8084)</option>
       <option value="deepseek">DeepSeek &rarr; IBM Curvebender (:8084)</option>
@@ -296,6 +297,16 @@ const tips = {
   clients: { t: 'Supported clients', d: 'Any HTTP client that speaks an OpenAI or Anthropic dialect works through EnMaaS — the gateway picks the listener and filter chain from the path, not from the client. These are the clients in active use today. Point them at https://api.enmaas.devshift.net/v1 (OpenAI) or /v1/messages (Anthropic) and paste an EnMaaS API key; no provider key is needed in the client.', dt: [['Anthropic dialect','Claude Code · Pi'],['OpenAI dialect','Codex CLI · OpenCode · Goose · Crush'],['Any HTTP','curl / raw SDK requests'],['Base URL','https://api.enmaas.devshift.net/v1'],['Auth','EnMaaS API key (x-api-key or Bearer)']], links: [] },
 };
 
+// Proposed Daybreak provider-key path. These overrides are used only by the
+// "daybreak" flow so the production component descriptions stay accurate.
+const daybreakTips = {
+  f_meter_pre: { t: 'external_metering — entitlement + provider key alias', d: 'Proposed extension: the existing preflight also returns providerKeyAliases. For a Daybreak user it returns { "openai": "daybreak" }; the filter publishes provider_key.alias for credential_injection.', dt: [['Pre-request','GET /api/v1/customers/{user}/entitlements/{feature}/value?model={model}'],['Decision','hasAccess + modelAllowed + providerKeyAliases'],['Example','{ "openai": "daybreak" }'],['Note','Additive field; older gateways ignore it']], links: [['Design issue','https://github.com/redhat-et/pricetag-metering/issues/174']] },
+  meter: { t: 'Metering — entitlement resolver', d: 'Proposed behavior: metering resolves the user role and per-person overrides, then returns the provider key alias map. One key per alias is shared by everyone entitled; metering never sees the key itself.', dt: [['Owns','role + per-person entitlement'],['Returns','providerKeyAliases'],['Example','openai → daybreak'],['Key material','never leaves Kubernetes']], links: [['Design issue','https://github.com/redhat-et/pricetag-metering/issues/174']] },
+  f_cred: { t: 'credential_injection — alias-aware selection', d: 'Proposed extension: select the cluster credential by provider_key.alias. daybreak → OPENAI_DAYBREAK_API_KEY; no alias → the existing default OPENAI_API_KEY. Unknown alias or missing key fails closed with 503.', dt: [['Metadata','provider_key.alias'],['daybreak','OPENAI_DAYBREAK_API_KEY'],['default','OPENAI_API_KEY'],['Failure','503, never silent fallback']], links: [['Design issue','https://github.com/redhat-et/pricetag-metering/issues/174']] },
+  openai: { t: 'OpenAI — Daybreak project', d: 'Proposed behavior: a Daybreak-entitled request reaches OpenAI with the Daybreak-enabled project key. Model access and budget are unchanged; only the upstream project key differs.', dt: [['Endpoint','api.openai.com:443'],['Credential','Bearer OPENAI_DAYBREAK_API_KEY'],['Entitlement','openai:daybreak'],['Scope','OpenAI requests only']], links: [] },
+  f_meter_post: { t: 'external_metering — usage event with alias', d: 'Proposed behavior: the usage event carries provider_key_alias = daybreak so metering can attribute spend to the exact provider key. The alias rollup is additive; usage_hourly_key is unchanged.', dt: [['Event field','provider_key_alias'],['Example','daybreak'],['Rollup','usage_key_alias_hourly'],['Existing key','usage_hourly_key unchanged']], links: [['Design issue','https://github.com/redhat-et/pricetag-metering/issues/174']] },
+};
+
 // The short tooltip above explains what a filter does; these longer notes
 // explain why it is a separate stage in the EnMaaS pipeline.
 const filterWhy = {
@@ -320,7 +331,7 @@ const filterWhy = {
 
 let overlayWasRunning = false, highlightKey = null;
 function showOverlay(key) {
-  const tip = tips[key], n = N[key];
+  const tip = (activeFlow === 'daybreak' && daybreakTips[key]) || tips[key], n = N[key];
   if (!tip) return;
   overlayWasRunning = running;
   highlightKey = key;
@@ -929,14 +940,15 @@ function setInspPhase(phase) {
 
 function initInspector() {
   setInspPhase('request');
-  if (activeFlow === 'luna') {
+  if (activeFlow === 'luna' || activeFlow === 'daybreak') {
+    const model = activeFlow === 'daybreak' ? 'gpt-5.4' : 'gpt-5.6-luna';
     inspHeaders = [
       { v: 'POST /v1/chat/completions', s: 'keep', id: 'h-path' },
       { v: 'Authorization: Bearer sk-enmaas-…', s: 'keep', id: 'h-key' },
       { v: 'Content-Type: application/json', s: 'keep', id: 'h-ct' },
     ];
     inspBody = [
-      { v: '"model": "gpt-5.6-luna"', s: 'keep', id: 'b-model' },
+      { v: `"model": "${model}"`, s: 'keep', id: 'b-model' },
       { v: '"messages": [{"role":"user","content":"Hello"}]', s: 'keep', id: 'b-msgs' },
       { v: '"max_tokens": 100', s: 'keep', id: 'b-max' },
       { v: '"stream": false', s: 'keep', id: 'b-stream' },
@@ -1082,6 +1094,24 @@ function inspStepLuna(stepNum) {
 }
 
 // --- Opus → Vertex AI (:8084) -----------------------------------
+function inspStepDaybreak(stepNum) {
+  if (stepNum <= 10) { inspStepLuna(stepNum); return; }
+  switch (stepNum) {
+    case 11: inspStepLabel = '⑪ → metering-service: entitlement + quota preflight'; break;
+    case 12: inspStepLabel = '⑫ Metering resolves roles + per-person overrides'; break;
+    case 13: inspStepLabel = '⑬ Metering returns providerKeyAliases {openai: daybreak}'; break;
+    case 14: inspStepLabel = '⑭ external_metering publishes provider_key.alias = daybreak'; break;
+    case 15:
+      inspStepLabel = '⑮ credential_injection selects OPENAI_DAYBREAK_API_KEY + Host';
+      inspHeaders.find(l => l.id === 'h-path').s = 'del';
+      inspHeaders.push({ v: 'POST https://api.openai.com/v1/chat/completions', s: 'add', id: 'h-path2' });
+      inspHeaders.push({ v: 'Host: api.openai.com', s: 'add', id: 'h-host' });
+      break;
+    case 16: inspStepLabel = '⑯ load_balancer: TLS SNI (OpenAI)'; break;
+    default: inspStepLuna(stepNum - 2);
+  }
+}
+
 function inspStepOpus(stepNum) {
   switch (stepNum) {
     case 1: inspStepLabel = '① Incoming Request → :8084'; break;
@@ -1307,6 +1337,7 @@ function inspStep(stepNum) {
   else if (activeFlow === 'quota') inspStepQuota(stepNum);
   else if (activeFlow === 'opus') inspStepOpus(stepNum);
   else if (activeFlow === 'glm' || activeFlow === 'deepseek') inspStepGlm(stepNum);
+  else if (activeFlow === 'daybreak') inspStepDaybreak(stepNum);
   else inspStepLuna(stepNum);
   renderInsp();
 }
@@ -1339,6 +1370,36 @@ const flowLuna = [
   { t: '20. Metering → RDS (usage_events insert)', mode: 'arrow', f: 'meter', to: 'pg', c: '#3fb950', num: 20, fromBottom: true, toTop: true },
   { t: '21. Response back through the listener', mode: 'arrow', f: 'f_tusage', to: 'lsn', c: '#3fb950', num: 21, fromLeft: true, toLeft: true, waypoints: [{ x: 160, y: 771 }, { x: 160, y: 158 }], yOff: 10 },
   { t: '22. Response to client (OpenAI format)', mode: 'arrow', f: 'lsn', to: 'user', c: '#3fb950', num: 22, fromLeft: true, toRight: true, yOff: 8 },
+];
+
+// Proposed: a Daybreak-entitled user selects the Daybreak OpenAI project key.
+// The wire path is the existing OpenAI path; the new behavior is the entitlement
+// alias returned by metering and consumed by credential_injection.
+const flowDaybreak = [
+  { t: '1. Client → POST /v1/chat/completions (:8081)', mode: 'arrow', f: 'clients', to: 'lsn', c: '#58a6ff', num: 1, fromRight: true, toLeft: true },
+  { t: '2. Request enters the OpenAI filter chain', mode: 'arrow', f: 'lsn', to: 'f_auth', c: '#58a6ff', num: 2, glow: 'reqF', fromBottom: true, toTop: true },
+  { t: '3. api_key_auth: extract Bearer key', mode: 'lightup', target: 'f_auth', badge: 3 },
+  { t: '4. Praxis → MaaS API (validate key)', mode: 'arrow', f: 'f_auth', to: 'maas', c: '#58a6ff', num: 4, fromRight: true, toLeft: true, yOff: -8 },
+  { t: '5. Key valid — inject x-tenant-* identity', mode: 'arrow', f: 'maas', to: 'f_auth', c: '#58a6ff', num: 5, fromLeft: true, toRight: true, yOff: 8 },
+  { t: '6. reject_upgrade: HTTP upgrade not present', mode: 'lightup', target: 'f_reject', badge: 6 },
+  { t: '7. identity_header_guard: strip forged headers', mode: 'lightup', target: 'f_guard', badge: 7 },
+  { t: '8. model_to_header: body.model → X-Model', mode: 'lightup', target: 'f_mth', badge: 8 },
+  { t: '9. intelligent_route: OpenAI model candidate', mode: 'lightup', target: 'f_mtp', badge: 9 },
+  { t: '10. intelligent_route: overlay candidate → openai cluster', mode: 'lightup', target: 'f_router', badge: 10 },
+  { t: '11. external_metering → metering (entitlement + quota)', mode: 'arrow', f: 'f_meter_pre', to: 'meter', c: '#58a6ff', num: 11, fromRight: true, toLeft: true, yOff: -10 },
+  { t: '12. Metering resolves roles + per-person overrides', mode: 'lightup', target: 'meter', badge: 12 },
+  { t: '13. Metering returns providerKeyAliases: { openai: daybreak }', mode: 'arrow', f: 'meter', to: 'f_meter_pre', c: '#3fb950', num: 13, fromLeft: true, toRight: true, yOff: 10 },
+  { t: '14. external_metering publishes provider_key.alias = daybreak', mode: 'lightup', target: 'f_meter_pre', badge: 14 },
+  { t: '15. credential_injection selects OPENAI_DAYBREAK_API_KEY + Host', mode: 'lightup', target: 'f_cred', badge: 15 },
+  { t: '16. load_balancer: TLS SNI (OpenAI)', mode: 'lightup', target: 'f_lb', badge: 16 },
+  { t: '17. Praxis → OpenAI (TLS 443)', mode: 'arrow', f: 'f_lb', to: 'openai', c: '#58a6ff', num: 17, numT: 0.03, fromRight: true, toLeft: true },
+  { t: '18. OpenAI responds 200 (Daybreak project)', mode: 'arrow', f: 'openai', to: 'f_tcount', c: '#3fb950', num: 18, numT: 0.97, fromLeft: true, toRight: true },
+  { t: '19. token_count: parse OpenAI usage', mode: 'lightup', target: 'f_tcount', badge: 19 },
+  { t: '20. token_usage_headers: x-ratelimit-* on response', mode: 'lightup', target: 'f_tusage', badge: 20 },
+  { t: '21. external_metering: POST event with provider_key_alias=daybreak', mode: 'arrow', f: 'f_meter_post', to: 'meter', c: '#3fb950', num: 21, fromRight: true, toLeft: true, yOff: 10 },
+  { t: '22. Metering → RDS (usage_events with key alias)', mode: 'arrow', f: 'meter', to: 'pg', c: '#3fb950', num: 22, fromBottom: true, toTop: true },
+  { t: '23. Response back through the listener', mode: 'arrow', f: 'f_tusage', to: 'lsn', c: '#3fb950', num: 23, fromLeft: true, toLeft: true, waypoints: [{ x: 160, y: 771 }, { x: 160, y: 158 }], yOff: 10 },
+  { t: '24. Response to client (OpenAI format)', mode: 'arrow', f: 'lsn', to: 'user', c: '#3fb950', num: 24, fromLeft: true, toRight: true, yOff: 8 },
 ];
 
 const flowOpus = [
@@ -1422,9 +1483,9 @@ const flowQuota = [
 // Same wire path as GLM, different hosted model.
 const flowDeepseek = flowGlm.map(s => ({ ...s, t: s.t.replace(/GLM/g, 'DeepSeek') }));
 
-const flowMap = { luna: flowLuna, opus: flowOpus, glm: flowGlm, deepseek: flowDeepseek, auth: flowAuth, quota: flowQuota };
-const flowLabels = { luna: 'Luna → OpenAI (:8081)', opus: 'Opus → Vertex AI (:8084)', glm: 'GLM → IBM Curvebender (:8084)', deepseek: 'DeepSeek → IBM Curvebender (:8084)', auth: 'Auth Failure (401)', quota: 'Quota Exhausted (429)' };
-const flowOrder = ['luna', 'opus', 'glm', 'deepseek', 'auth', 'quota'];
+const flowMap = { luna: flowLuna, daybreak: flowDaybreak, opus: flowOpus, glm: flowGlm, deepseek: flowDeepseek, auth: flowAuth, quota: flowQuota };
+const flowLabels = { luna: 'Luna → OpenAI (:8081)', daybreak: 'Daybreak → OpenAI (:8081) · proposed', opus: 'Opus → Vertex AI (:8084)', glm: 'GLM → IBM Curvebender (:8084)', deepseek: 'DeepSeek → IBM Curvebender (:8084)', auth: 'Auth Failure (401)', quota: 'Quota Exhausted (429)' };
+const flowOrder = ['luna', 'daybreak', 'opus', 'glm', 'deepseek', 'auth', 'quota'];
 let flow = flowLuna;
 
 function updateTitle() {
@@ -1691,6 +1752,13 @@ document.getElementById('flow-select').addEventListener('change', function() {
   updateTitle();
   doReset();
 });
+
+const requestedFlow = new URLSearchParams(location.search).get('flow') || location.hash.replace('#', '');
+if (flowMap[requestedFlow]) {
+  activeFlow = requestedFlow;
+  flow = flowMap[activeFlow];
+  document.getElementById('flow-select').value = activeFlow;
+}
 
 resize();
 initSteps();

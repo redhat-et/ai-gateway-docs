@@ -266,7 +266,7 @@ const N = {
   // PriceTag metering, its database and its dashboard are ET-added
   // components on top of the product, so they share the purple accent.
   maas:  { x: 745, y: 232, w: 205, h: 54, label: 'MaaS API', sublabel: ':8080 /…/api-keys/validate', color: '#f0883e', fs: 14 },
-  vault: { x: 1010, y: 790, w: 220, h: 54, label: 'HashiCorp Vault', sublabel: 'system of record · ring rendered by VSO', color: '#e3b341', fs: 13, onlyFlow: 'daybreak' },
+  vault: { x: 1010, y: 690, w: 220, h: 54, label: 'HashiCorp Vault', sublabel: 'system of record · ring rendered by VSO', color: '#e3b341', fs: 13, onlyFlow: 'daybreak' },
   meter: { x: 745, y: 420, w: 205, h: 54, label: 'Metering Service', sublabel: 'PriceTag · entitlements + events', color: '#d2a8ff', et: true, fs: 13 },
   pg:    { x: 745, y: 560, w: 205, h: 50, label: 'PostgreSQL', sublabel: 'AWS RDS · enmaas-db (PG16)', color: '#d2a8ff', et: true, fs: 13 },
   dash:  { x: 745, y: 690, w: 205, h: 54, label: 'Metering Dashboard', sublabel: '/welcome · /dashboard', color: '#d2a8ff', et: true, fs: 13 },
@@ -639,20 +639,29 @@ function drawBounds() {
   // Dashed and static on purpose — it is a supply path, not a request step.
   if (activeFlow === 'daybreak') {
     const a = N.vault, b = N.f_cred;
-    const y1 = a.y + a.h / 2, y2 = b.y + b.h / 2;
+    const y0 = a.y + a.h / 2;
+    const yLow = 778;
+    const bx = b.x + b.w + 20;
+    const pts = [
+      { x: a.x, y: y0 },
+      { x: a.x - 35, y: y0 },
+      { x: a.x - 35, y: yLow },
+      { x: bx, y: yLow },
+      { x: bx, y: b.y + b.h + 2 },
+    ];
     ctx.save();
     ctx.strokeStyle = '#e3b341';
     ctx.lineWidth = ts(2);
     ctx.setLineDash([ts(6), ts(5)]);
     ctx.beginPath();
-    ctx.moveTo(tx(a.x), ty(y1));
-    ctx.lineTo(tx(b.x + b.w), ty(y2));
+    ctx.moveTo(tx(pts[0].x), ty(pts[0].y));
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(tx(pts[i].x), ty(pts[i].y));
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = '#e3b341';
     ctx.font = `${ts(11)}px system-ui`;
     ctx.textAlign = 'center';
-    ctx.fillText('VSO sync', tx((a.x + b.x + b.w) / 2), ty((y1 + y2) / 2 - 10));
+    ctx.fillText('VSO sync', tx((a.x - 35 + bx) / 2), ty(yLow - 9));
     ctx.restore();
   }
   ctx.restore();

@@ -119,15 +119,15 @@ footer a:hover{color:var(--accent)}
       <div class="card-subtitle">MaaS in Action &middot; Praxis · Vertex · IBM Curvebender</div>
     </div>
   </div>
-  <div class="card-desc">The live EnMaaS production gateway on ROSA: the Praxis Rust data plane with its 16-filter chain (api-key auth against MaaS, Vertex dialect translation + gcp_adc, metering quota checks, per-cluster credential injection), external metering to PostgreSQL on AWS RDS, and the usage dashboard. Walk three real routes &mdash; Luna&rarr;OpenAI, Opus&rarr;Vertex AI, and GLM&rarr;IBM Curvebender &mdash; plus 401 and 429 failures. Includes a proposed Daybreak provider-key alias flow.</div>
+  <div class="card-desc">The live EnMaaS production gateway on ROSA: the Praxis Rust data plane with its 16-filter chain (api-key auth against MaaS, Vertex dialect translation + gcp_adc, metering quota checks, per-cluster credential injection), external metering to PostgreSQL on AWS RDS, and the usage dashboard. Walk three real routes &mdash; Luna&rarr;OpenAI, Opus&rarr;Vertex AI, and GLM&rarr;IBM Curvebender &mdash; plus 401 and 429 failures. Includes a proposed Daybreak provider-key alias flow, with Vault as the interim system of record for the key material.</div>
   <div class="card-stats">
-    <span class="stat stat-blue">8 Flows</span>
+    <span class="stat stat-blue">7 Flows</span>
     <span class="stat stat-green">3 Backends</span>
     <span class="stat stat-orange">16 Filters</span>
     <span class="stat stat-gold">RDS Metering</span>
     <span class="stat stat-purple">Vertex + GLM</span>
     <span class="stat stat-gold">Proposed Daybreak</span>
-    <span class="stat stat-purple">Vault alternative</span>
+    <span class="stat stat-gold">Vault interim store</span>
   </div>
 </a>
 

@@ -1,67 +1,68 @@
 # EnMaaS model lifecycle cheatsheet
 
-How to add or remove a model from EnMaaS without breaking routing, `/v1/models`, metering, pricing, or budget policy.
+How to add or remove a model in EnMaaS without breaking routing, `/v1/models`, metering, pricing, or access policy.
 
-> **Production warning:** do not paste a new model directly into the live cluster. Update the source of truth, render or package the change, apply through the normal EnMaaS/AppSRE path, and verify in stage or dogfood first. Never paste or commit provider credentials.
+> **Read the canonical runbooks first.** This cheatsheet is the decision map, not a replacement for them:
 >
-> The committed manifests and `rendered/` output can drift from the live cluster. Before changing anything, confirm which revision the running gateway actually uses. If the live `/v1/models` output does not match the repository, stop and reconcile before adding the next model.
+> - [Adding a Curvebender model](https://github.com/redhat-et/EnMaaS-opps/blob/main/docs/adding-curvebender-models.md) — hosted models served through `cb-glm`
+> - [Adding a first-party OpenAI model](https://github.com/redhat-et/EnMaaS-opps/blob/main/docs/adding-openai-models.md) — OpenAI-dialect frontier models
+> - [Model access rollout](https://github.com/redhat-et/EnMaaS-opps/blob/main/docs/operations/model-access-rollout.md) — catalog, roles, `Default`, `Platform admins`, and Safety Net policy
+> - [Adding or removing an inference-probe model](https://github.com/redhat-et/EnMaaS-opps/blob/main/docs/adding-probe-models.md) — synthetic monitoring after routing works
+>
+> The repository can drift from live production. If the live catalog or model-access control plane differs from the committed source, stop and reconcile before adding the next model.
+>
+> Never paste or commit provider credentials. Use the normal AppSRE/EnMaaS production path and stage/dogfood validation where it is valid for that provider.
 
 ## Model classes
 
-| Class | Example | Budget/cost | Typical upstream |
+| Class | Example | Cost | Typical upstream |
 | --- | --- | --- | --- |
 | Hosted, free | GLM 5.3, Muse Spark Open, Inkling 2 Small, Ergo | $0 in `model_pricing` | IBM Curvebender / LiteLLM (`cb-glm`) |
-| Frontier, budgeted | GPT-6.3 Astra, Claude, Gemini | Paid, monthly budget enforced | OpenAI, Vertex AI |
-| Retained but policy-limited | DeepSeek when existing users keep access | Keep routing/pricing; narrow new/default access | IBM Curvebender / LiteLLM |
+| Frontier, budgeted | OpenAI models | Paid, monthly budget enforced | OpenAI endpoint (`openai` cluster) |
+| Retained but policy-limited | DeepSeek when existing users keep access | Keep routing/pricing; narrow grants | IBM Curvebender / LiteLLM |
 
-"Hosted" in the dashboard and cost queries means `provider` is `vllm` or `qwen` in `model_pricing`. It is not inferred from the rate being `$0`.
+“Hosted” in the dashboard and cost queries means `provider` is `vllm` or `qwen` in `model_pricing`; it is not inferred from `$0`.
 
 ## Source map
 
 | Area | Where it lives | What to change |
 | --- | --- | --- |
-| Routing and `/v1/models` | `EnMaaS-opps/base/projects/enmaas/routing-overlays.yaml` | Add/remove the routing candidate and its `catalog` envelope |
+| Public routing and gateway `/v1/models` | `EnMaaS-opps/base/projects/enmaas/routing-overlays.yaml` | Add/remove the exact routing candidate and its `catalog` envelope |
+| Metering model catalog | `EnMaaS-opps/base/projects/enmaas/model-catalog.yaml` | Regenerate with `make generate-model-catalog`; do not hand-edit |
 | Upstream clusters and credentials | `EnMaaS-opps/base/projects/enmaas/praxis-config.template.yaml` | Add a cluster only for a genuinely new upstream or credential |
-| Hosted local pricing | `pricetag-metering/internal/pricing/pricing.go` | Add/remove/deprecate a `LocalPrices()` row |
+| Hosted local pricing | `pricetag-metering/internal/pricing/pricing.go` | Add/deprecate a `LocalPrices()` row and keep its parity test in sync |
 | Pricing display and cost | `pricetag-metering/internal/storage/postgres.go` | Usually no code change; add/deprecate the `model_pricing` row |
 | Dashboard pricing modal | `pricetag-metering/internal/handler/pricing.go` and `internal/dashboard/*.html` | Usually no change |
-| External-partner model allowlists | Metering DB, `EnMaaS-opps/base/projects/enmaas/database/allowlist-reconciler.yaml` | Update only if the model should be available to external partner users |
-| Over-limit and quota policy | Metering admin/API and `quota_policy` | Usually no change; exact model IDs must match |
-| Client configs and docs | `redhat-et/ai-gateway-docs`, EnMaaS harness configs | Optional, not enforcement |
+| Model-access roles | Metering service admin UI/API and `model_access_*` tables | Add the model to `Default`, `Platform admins`, or another intentionally granted role |
+| Safety Net / post-cap | Metering `quota_policy.allowed_over_limit_models` | Add zero-cost IDs only if post-cap access is intended and verified |
+| Partner restrictions | `partner_user_model_allowlists` in metering DB | Only if that legacy compatibility path is still in use; do not assume new models arrive there automatically |
+| Client docs/configs | `redhat-et/ai-gateway-docs`, EnMaaS harness configs | Optional; never authorization |
 
 ---
 
 ## Case 1 — Ergo, hosted in Curvebender, free
 
-Assumptions to confirm before starting:
+Use the Curvebender runbook rather than a generic stage workflow:
+[docs/adding-curvebender-models.md](https://github.com/redhat-et/EnMaaS-opps/blob/main/docs/adding-curvebender-models.md).
 
-- Exact model ID, for example `rits/<owner>/ergo-...`
+### 1. Confirm it is approved and callable
+
+Confirm:
+
+- Exact model ID, including the `rits/` prefix
 - Whether it accepts text only or text + image
-- Which envelopes serve it: OpenAI Chat Completions, Responses, Anthropic Messages
-- Whether its output needs special penalties, reasoning settings, or context limits
-- Whether external partner users should receive it
-- The Curvebender owner confirms the shared `CB_LITELLM_API_KEY` can call it and agrees to add it
-- It is free to EnMaaS users, not merely “subsidized” or “discounted”
+- Supported envelopes: Chat Completions, Responses, Anthropic Messages
+- Whether it emits reasoning tokens and its output/context limits
+- Whether external partner users should get it
+- Curvebender confirms the shared `CB_LITELLM_API_KEY` can reach it
 
-### 1. Verify before exposing it
+**Stage will not prove Ergo end-to-end.** The Curvebender upstream is not reachable from EnMaaS stage and rejects stage egress with an nginx-style HTTP 403. Validate the upstream using the VPN-proxy preflight from the runbook, or from a prod pod that has the approved egress path. Do not report “works” based on an nginx 403.
 
-Ask the Curvebender owner for the exact upstream model ID and a one-shot smoke result. Verify from the approved stage/dogfood environment:
+Ask Curvebender for the model’s metadata and run the documented direct model-list and completion checks before changing routing.
 
-```sh
-curl --fail-with-body https://<gateway>/v1/messages \
-  -H "x-api-key: $ENMAAS_API_KEY" \
-  -H "anthropic-version: 2023-06-01" \
-  -H "Content-Type: application/json" \
-  -d '{"model":"<exact-model-id>","max_tokens":32,"messages":[{"role":"user","content":"Reply with OK"}]}'
-```
+### 2. Add the two routing candidates
 
-If OpenAI clients will use it, also verify Chat Completions and Responses as applicable. A model that answers one dialect is not automatically verified on all three.
-
-### 2. Add routing candidates
-
-If it uses the existing `cb-glm` cluster, add the same logical model to **both** overlays. See `routing-overlays.yaml`.
-
-OpenAI envelope, normally `praxis-routing-openai`:
+Add the same exact ID to both overlays unless the owner confirms otherwise:
 
 ```json
 {
@@ -74,7 +75,7 @@ OpenAI envelope, normally `praxis-routing-openai`:
 }
 ```
 
-Anthropic envelope, normally `praxis-routing-unified`:
+and, for the unified/Anthropic envelope:
 
 ```json
 {
@@ -87,80 +88,82 @@ Anthropic envelope, normally `praxis-routing-unified`:
 }
 ```
 
-Do not set a `paths` restriction unless you know it cannot serve a dialect. Add one only for runtime path-limited models such as Gemini on Vertex.
+Do not add `provider`, `target_model`, or `paths` for a normal Curvebender model. The model ID passes through unchanged.
 
-No Prax config restart is needed for the normal overlay path: the overlay is live-reloaded after the ConfigMap is synced and its debounce fires. If you add a new cluster, credential, filter, or path instead of only overlay candidates, follow the normal praxis rollout procedure.
+### 3. Regenerate and validate
 
-### 3. Seed the free pricing row
-
-Curvebender models are not in LiteLLM's public catalog reliably. Add the exact ID to `LocalPrices()` in `pricetag-metering/internal/pricing/pricing.go`:
-
-```go
-{Model: "<exact-model-id>", Provider: "vllm"},
-```
-
-That produces a zero-rate `model_pricing` row. Without it, the cost expression falls back to a paid default and the free model will look like phantom spend.
-
-Do **not** add Ergo to `LocalListPrices()`. Local/vendor savings display treats a zero-rate local model as having no vendor-list baseline. Adding a list baseline would fabricate savings for a model that was never replacing paid vendor traffic.
-
-If Ergo is subsidized but not free, do not pass `$0` merely to hide it. Use the discount-policy mechanism and agree on the displayed effective rate and reporting treatment instead.
-
-### 4. Decide the external-partner policy
-
-Router availability does not by itself grant a restricted external partner user access.
-
-- If Ergo should be available to the existing external-partner cohort, extend the partner allowlist reconciliation deliberately.
-- If it is internal-only, do not add it to partner allowlists.
-- If only a subset should receive it, update those `partner_user_model_allowlists` rows through the admin/API path, with an audit trail and a named approver.
-- Never use a wildcard. Exact model IDs are the contract.
-
-For a one-time backfill, prefer new, append-only reconciliation data rather than hand-editing production rows. Record what was appended, when, why, and by whom. If the model is later withdrawn, stale allowlist entries do not make it reachable after the overlay is removed, but they should be reviewed for cleanup.
-
-### 5. Deploy and verify
-
-- Render/package the manifests and diff them against the intended live generation.
-- Apply through the normal stage → dogfood → production path.
-- Wait for the overlay watcher.
-- Confirm `/v1/models` with both dialect auth styles:
+Run the documented sequence in the correct environment:
 
 ```sh
-# OpenAI envelope
-curl --fail-with-body https://<gateway>/v1/models \
-  -H "Authorization: Bearer $ENMAAS_API_KEY"
-
-# Anthropic envelope
-curl --fail-with-body https://<gateway>/v1/models \
-  -H "x-api-key: $ENMAAS_API_KEY" \
-  -H "anthropic-version: 2023-06-01"
+make generate-model-catalog
+make render-all
+make render-app-sre
+make validate
+python3 scripts/test_render_integrity.py prod stage int
 ```
 
-- Send one approved test request per offered dialect.
-- Confirm the metering dashboard shows the exact model ID and $0 cost.
-- Confirm the price list behavior: hosted rows are visible by default; unused models appear only with **Show price list for unused models too**.
-- Confirm partner and journal/exporter visibility if Ergo is in reporting scope.
+Verify:
+
+- The routing candidate appears in both rendered ConfigMaps.
+- `enmaas-model-catalog` contains the exact model ID for each intended envelope.
+- No unrelated rendered files changed.
+
+The metering catalog is generated from the routing overlays. If it is stale, `/v1/models` can look correct while model-access enforcement returns `403 model_not_allowed`.
+
+### 4. Create the zero-cost row **before routing goes live**
+
+Curvebender models are not reliably in LiteLLM. Without a `model_pricing` row, usage can fall back to a default paid rate and generate phantom spend.
+
+The current runbook documents the repair-before-launch step: insert the exact ID with provider `vllm` and all-zero rates before applying the overlay. Use that procedure, in the affected environment’s database, rather than applying routing first and fixing pricing afterwards.
+
+The durable guard is also code:
+
+1. Add the exact ID to `LocalPrices()` in `pricetag-metering/internal/pricing/pricing.go`.
+2. Update `TestLocalPrices_OpenRouterParity` in the same change.
+3. Confirm the deployed metering image contains that code before relying on source-managed seeding.
+
+Do not add Ergo to `LocalListPrices()` merely to give it a “savings” column; zero-rate models have no honest vendor-list baseline.
+
+### 5. Update model access, not just routing
+
+Follow [Model access rollout](https://github.com/redhat-et/EnMaaS-opps/blob/main/docs/operations/model-access-rollout.md).
+
+Routing and the generated catalog make the model known, but they do not grant it to every role:
+
+- Add the exact ID to `Default`, `Platform admins`, or another intentionally selected role through the admin UI/API. The role’s model list is a snapshot, not an automatic consequence of routing.
+- Confirm restricted roles do not accidentally receive it.
+- If the model should remain behind post-budget policy but is `$0`, ensure the exact ID is present in `quota_policy.allowed_over_limit_models` as the Safety Net list. The runtime may derive zero-cost models from `model_pricing`, but the explicit list keeps the admin-visible policy aligned.
+- If legacy partner allowlists remain enabled for the target cohort, decide whether to widen them. Do not append a paid model broadly merely because the catalog now contains it.
+- The static `enmaas-model-catalog` ConfigMap must contain the model, and the metering service must be restarted after it changes so its mounted catalog is re-read.
+
+### 6. Deploy and validate
+
+- Apply the scoped routing ConfigMaps, not an unrelated rendered whole namespace.
+- Wait for the overlay watcher and check the Praxis logs for the expected candidate count.
+- Apply the generated `enmaas-model-catalog`, then restart `deployment/metering-service`.
+- Confirm `/v1/models` in each offered envelope.
+- Run one approved request per envelope.
+- Check `usage_events`: exact model, provider `cb-glm`, `status_code = 200`, `cost_usd = 0`.
+- Test an explicitly restricted role to verify model-access enforcement and the Safety Net path.
+- If the model is in the synthetic probe, follow [adding-probe-models.md](https://github.com/redhat-et/EnMaaS-opps/blob/main/docs/adding-probe-models.md) after the gateway serves it.
 
 ---
 
-## Case 2 — Astra 6.3, frontier and available
+## Case 2 — Astra, frontier and paid
 
-Current public EnMaaS discovery includes `gpt-6.3-astra`. Treat the exact string as the billing and routing key.
+There are multiple similarly named Astra variants and the live catalog has changed. **Do not assume `gpt-6.3-astra` exists in EnMaaS.** Before writing the PR, verify the exact ID from:
 
-Assumptions to confirm:
+- LiteLLM’s model catalog: `litellm_provider`, `mode`, `supported_endpoints`, prices, and cache rates
+- `/v1/models` with the intended stage/prod key
+- The committed routing overlays and generated `model-catalog.yaml`
+- The person approving its rollout and credential availability
 
-- The OpenAI credential/cluster used by EnMaaS has access to `gpt-6.3-astra`
-- EnMaaS wants it visible before broad rollout, not merely because the vendor made it available
-- Whether it belongs in the OpenAI envelope only, or also in another routed envelope
-- Whether it needs usage attribution, discounting, or a launch allowlist
-- Whether external partner users get it
-
-### 1. Add the routing candidate
-
-For OpenAI routing, add the exact ID to `praxis-routing-openai`, normally without a target rewrite:
+If EnMaaS is approved to route OpenAI’s current Astra model, add one candidate to `praxis-routing-openai` only:
 
 ```json
 {
   "kind": "inference_model",
-  "name": "gpt-6.3-astra",
+  "name": "<verified-astra-model-id>",
   "site": "enmaas",
   "cluster": "openai",
   "catalog": ["openai"],
@@ -168,254 +171,133 @@ For OpenAI routing, add the exact ID to `praxis-routing-openai`, normally withou
 }
 ```
 
-Do not add an Anthropic-envelope candidate. Astra is an OpenAI model through the OpenAI path; making it appear in `/v1/messages` would imply a dialect EnMaaS is not serving.
+Do not add an Anthropic-envelope candidate. Do not guess a Vertex target model.
 
-If Vertex or another route should carry it, follow that provider's target-model and path pattern. Do not guess a Vertex target ID.
+Then:
 
-### 2. Keep paid pricing, normally no local pricing hack
+1. `make generate-model-catalog` and verify the intended envelope(s).
+2. Verify LiteLLM pricing and the live `model_pricing` row.
+3. Do **not** add the model to `LocalPrices()` or make it `$0`.
+4. Follow the first-party OpenAI runbook:
+   [docs/adding-openai-models.md](https://github.com/redhat-et/EnMaaS-opps/blob/main/docs/adding-openai-models.md).
+5. Apply the scoped ConfigMap, then apply/restart the metering catalog if model access is enrolled.
+6. Add the model to `Default`, `Platform admins`, or another intentionally selected role. Adding it to `Default` makes it broadly available; do that only if that is the approved behavior.
+7. Keep paid usage on the existing monthly budget. Do not add it to the Safety Net list unless product explicitly approves post-cap access.
+8. Test with stage/approved keys, then prod using an existing key according to the runbook. Do not mint production keys casually.
+9. Check paid usage has non-zero cost in `usage_events`.
 
-Astra should remain a paid frontier model. Do not add it to `LocalPrices()` and do not give it `$0` rates.
-
-The pricing loader reads LiteLLM data and keeps relevant `gpt-*` entries. If the deployed metering service seeds from a LiteLLM revision that includes `gpt-6.3-astra`, its `model_pricing` row will refresh from the catalog. Confirm the production-scoring source rather than assuming it.
-
-If the deployed revision does not include it:
-
-1. Update the metering source's bundled price file or refresh source as appropriate.
-2. Preserve vendor cache-read and cache-write rates.
-3. Do not insert a hand-written production row as the only record of pricing.
-4. If EnMaaS negotiates a subsidized rate, use the discount policy (`pricing_discount_policy`) rather than replacing list rates in `model_pricing`.
-
-A missing price row is not neutral: the cost query falls back to a paid default, so understand which default will be charged before calling the launch “done.”
-
-### 3. Budget and partner policy
-
-Astra spends the user's existing monthly budget when routed to a paid frontier model. A new model is not automatically “free” because it is newly available.
-
-- The global budget check and QoS classify traffic by upstream provider/cluster. OpenAI traffic continues to count normally.
-- Explicit external-partner allowlists must be updated if the partner cohort is intended to get access.
-- The quota-policy over-limit list needs Astra's exact ID only if Astra is deliberately permitted after the dollar gate closes. Free hosted models normally do not need this because their spend is $0.
-- There is no global hardcoded list of permitted “supported” models in `model_policy_check`. The routing overlay is the primary availability boundary, and exact IDs are checked where an allowlist exists.
-
-Do not test Astra casually in production; one request may consume meaningful budget. Use dogfood/stage and an approved test key.
+If LiteLLM lacks the exact ID or required cache prices, update the pricing source or obtain an approved explicit rate-table change first. Do not hide the gap with a permanent zero.
 
 ---
 
-## Adding a genuinely new upstream
+## Adding or changing genuinely new upstream infrastructure
 
-Most models are an overlay change only. Add upstream infrastructure only when no existing cluster can reach the provider safely.
+Only add upstream infrastructure when no existing cluster can safely reach the provider.
 
-For a new upstream:
+1. Obtain endpoint, port, TLS/SNI, dialect, credentials, allowed egress source, limits, and provider denial behavior.
+2. Create credentials out-of-band; never commit them.
+3. Make the smallest `praxis-config.template.yaml` change: cluster, credential injection, TLS/SNI, and only the filters required by the dialect.
+4. Preserve EnMaaS’s filter chain; do not fork a parallel path for one model without an architecture decision.
+5. If it is hosted and free, give it the same treatment as `cb-glm`: zero-cost `model_pricing`, correct hosted marker, dashboard visibility, QoS review, and Safety Net verification.
+6. If it is a new provider/class, check QoS provider gates and monitoring before rollout.
+7. For path-limited providers such as Gemini, use explicit `paths`; do not expose unsupported endpoints.
 
-1. Obtain the endpoint, TLS/hostname, required headers, allowed egress source, credentials, request/response dialect, and rate limits.
-2. Create the provider secret out-of-band. Do not commit it.
-3. Add the smallest cluster-specific changes to `praxis-config.template.yaml`: listener/endpoint, routing cluster, credential injection, TLS/SNI, and only the filters the dialect needs.
-4. Keep request processing inside the existing chain where possible. Do not create a parallel gateway or chain for one model without a documented reason.
-5. Add health and provider-denial semantics. A 401 from one model usually means provider credential mismatch, not the EnMaaS key.
-6. If the new backend is hosted and free, give it the metering stack the same `provider = "vllm"` quality signals: local price row, dashboard hosted classification, QoS behavior, and docs.
-7. If the new backend is not hosted on `cb-glm`, check `QOS_PROVIDERS` and related metering settings before calling it complete.
+---
 
-For a new Gemini or other path-limited model, set `paths` explicitly. For example, Gemini on Vertex serves Chat Completions but does not offer a Responses endpoint.
+## Policy-only narrowing — retain existing users
 
-## Policy-only removal — retain existing users
+Use this to stop offering a model broadly while retaining service for approved users, for example DeepSeek.
 
-Use this when a model must disappear from broad/default access but remain available to a defined cohort, for example DeepSeek. Do **not** treat this like a decommission.
+This is different from unpublishing the model.
 
-Example goal: “New or default EnMaaS users should not get DeepSeek, but existing approved users should keep it.”
+1. **Keep routing and pricing**
+   - Leave the exact candidate in the envelopes it should continue serving.
+   - Do not deprecate its `model_pricing` row.
+   - Do not delete the upstream cluster.
+2. **Narrow the intended default/role**
+   - Remove the model from the default offering contract, not merely from a document.
+   - In the current role-based model-access control plane, remove it from `Default` and any role that means “broad/default access.”
+   - Retain it only in an explicitly approved role or restricted grant.
+   - If legacy partner allowlists are still authoritative for the cohort, stop their reconciliation from appending the ID to new broad lists.
+3. **Preserve existing explicit grants**
+   - Inventory `partner_user_model_allowlists`, role assignments, quotas, and subscription references before changing anything.
+   - Keep approved existing users intact.
+   - Do not blanket-delete or blanket-add rows merely to make policy “look clean.”
+4. **Accept discovery behavior**
+   - Gateway `/v1/models` is global by routing overlay. Policy narrowing does not hide the model from discovery.
+   - Per-user `403 model_not_allowed` can be enforced while everyone still sees the model advertised.
+   - If the model must disappear from `/v1/models`, remove routing. That is retirement, not policy narrowing.
+5. **Verify both paths**
+   - An explicitly approved existing user/role can call it.
+   - A user without that role is denied by the model-access path.
+   - Dashboard and usage accounting still use the exact same model ID.
 
-1. **Keep routing**
-   - Leave the exact ID in `praxis-routing-openai` and `praxis-routing-unified`.
-   - Do not remove the upstream cluster, credential, or provider allowance.
-   - Do not deprecate the `model_pricing` row.
-2. **Remove broad/default grants**
-   - Stop any reconciler or template from adding the ID to new partner allowlists.
-   - Remove it from default access bundles, onboarding docs, harness defaults, discount rules, and quota over-limit lists if those were the thing granting broad access.
-   - If the “default policy” is a MaaS subscription/CRD bundle used by the owner, narrow it there, but only after confirming it is really the enforcement source.
-3. **Preserve explicit/grandfathered access**
-   - Inventory every exact-ID match in `partner_user_model_allowlists`, per-user restrictions, quota policy, and subscription/CRD references.
-   - Keep approved existing users' entries unchanged.
-   - Do **not** delete rows merely because the model is no longer the broad default.
-   - If access must migrate to a replacement model, do that as a deliberate, audited migration with an owner, deadline, and rollback.
-4. **Handle the discovery gap**
-   - EnMaaS `/v1/models` is a global catalog from the routing overlay, not a per-user entitlement view.
-   - Removing DeepSeek from an allowlist can stop a restricted user from **calling** it, but does not necessarily hide it from `/v1/models`.
-   - To hide it from all clients, remove the routing candidate. That is a full retirement, not policy-only narrowing.
-5. **Verify both sides of the change**
-   - An existing approved/restricted user can still call DeepSeek.
-   - A new/default user is denied when they call it, or receives no allowlist entry if the broad default was the only grant.
-   - Dashboard pricing, `usage_events`, and quota accounting continue to use the exact same ID.
+`database/allowlist-reconciler.yaml` is not presented here as available on `main`. Reviewers have noted it exists only on `feat/model-access-prod-prep`; do not instruct operators to apply it until it is merged and current. Prefer the runbook-backed admin/API path or a separately reviewed migration.
 
-If it is not possible to identify a broad default policy and an explicit existing-user set, stop and ask for the exact policy owner before editing. Creating restricted rows for every user to emulate a withdrawn default can accidentally revoke access or expand it.
+## Full retirement
 
-## Full retirement, for example DeepSeek when it must stop completely
+Use only when nobody should call the model:
 
-Use this only when no users should call the model anymore.
-
-1. **Remove reachability**
-   - Delete the exact routing candidate from `praxis-routing-openai` and `praxis-routing-unified`.
-   - Do not leave a half-removed model in one envelope.
-2. **Do not delete billing history**
-   - Keep its `model_pricing` row.
-   - Mark the local price row `Deprecated: true` if it should stop advertising itself on the pricing list.
-   - Historical `usage_events` still need the row for stable cost reporting and backfills.
-3. **Check partner allowlists**
-   - Decide whether to remove or replace the ID for external partner users.
-   - Deleting it from the overlay already blocks access; cleanup is for hygiene and confusion reduction.
-4. **Check explicit assignments**
-   - Quota over-limit lists
-   - Per-user model restrictions
-   - Client defaults and documentation
-5. **Deprecate presentation, not history**
-   - Deprecated rows disappear from `/api/v1/pricing` and the dashboard pricing list.
-   - Historical events remain readable and correctly priced.
-
-Removing a model does not require deleting usage rows, invoice history, audit logs, or before/after pricing.
+1. Remove the exact candidate from both routing envelopes.
+2. Run `make generate-model-catalog`; do not leave `/v1/models` or the metering catalog exposing a deleted candidate.
+3. Apply the generated ConfigMap and restart `metering-service` if the enforced catalog changed.
+4. Remove the model from intended roles and the Safety Net list unless a zero-cost grant is still deliberately allowed.
+5. Remove it from client defaults, onboarding docs, harness configs, and partner/default grants.
+6. Do not delete historical events or audit rows.
+7. Mark local pricing `Deprecated: true` only if the price list should stop advertising it; historical cost remains calculable.
+8. Verify `/v1/models`, model-access denial, and price-list behavior.
 
 ---
 
 ## Pricing-list semantics
 
-The dashboard modal has a checkbox labeled:
+The dashboard checkbox is:
 
 > Show price list for unused models too
 
-Behavior comes from `GetPricingCatalog()`:
+Behavior:
 
-- **Default (`usedOnly=true`)**: show models present in `usage_events`, plus hosted rows whose provider is `vllm` or `qwen`.
-- **Checkbox on (`usedOnly=false`)**: show every non-deprecated `model_pricing` row, even unused ones.
-- **Deprecated rows never show**: they remain for historical pricing only.
-- Hosted models always appear while not deprecated, which lets the table explain a hosted badge before the first event.
+- **Default:** models present in `usage_events`, plus hosted rows whose provider is `vllm` or `qwen`.
+- **Checkbox on:** every non-deprecated price row is shown.
+- **Deprecated:** hidden everywhere; kept for historical pricing.
+- Hosted rows remain visible until deprecated so users understand the hosted badge before first use.
 
-Implications:
-
-| Intended user-visible behavior | Action |
+| Intended behavior | Action |
 | --- | --- |
-| Free hosted model, show immediately | Add `Provider: "vllm"` zero-cost row |
-| Paid unused model, hide from normal list | Add/refresh paid row; do not mark `vllm`; it appears only with the checkbox |
-| Drop a model completely from the price list | `Deprecated: true` on the row; keep historical rates |
-| Force historical events to keep pricing | Do not delete the row |
-| Give model a discounted or subsidized effective price | Use `pricing_discount_policy`, not a false `$0` row |
+| Free hosted model, show immediately | `Provider: "vllm"` zero-cost row, seeded before routing |
+| Paid unused model, show only with checkbox | Paid, non-`vllm` pricing row |
+| Remove from price list but retain history | `Deprecated: true`; never delete the row |
+| Keep historical events priced | Keep the row; mark deprecated, not deleted |
+| Give a model a discounted rate | Use discount policy; do not falsify base pricing |
 
-`/api/v1/admin/pricing/refresh` re-seeds from the pricing refresh path in the metering service. Treat it as a production action, report the source and changed models, and require the usual approval.
+`/api/v1/admin/pricing/refresh` is a production action. Report source, changed rows, and approver.
 
-## Policy impact matrix
+## Policy matrix
 
-A model addition is not complete just because inference works. Check every policy surface instead of assuming one global allowlist contains all models.
+| Surface | Add | Policy narrowing | Full retirement |
+| --- | --- | --- | --- |
+| Routing overlay | Add exact ID to the intended envelope | Keep routed | Remove from both envelopes |
+| Generated model catalog | Regenerate with `make generate-model-catalog` | Keep only if model remains callable | Regenerate so it disappears |
+| Metering service | Restart after catalog ConfigMap change | Restart only if catalog changed | Restart after removal |
+| Model-access roles (`Default`, `Platform admins`, etc.) | Grant intentionally | Remove from broad/default roles; retain in explicit roles | Remove from all intended roles |
+| Safety Net `allowed_over_limit_models` | Add only for approved post-cap access, typically zero-cost models | Preserve only if retained access requires it | Remove unless a break-glass exception remains |
+| Partner allowlists | Use only if that legacy compatibility path applies | Preserve explicit grants; stop adding broad defaults | Remove/migrate via audited process |
+| Discounts | Use only for EnMaaS negotiated treatment | Preserve or remove intentionally | Remove or replace with audit awareness |
+| MaaS/CRDs | Do not edit speculatively; confirm enforcement source first | Narrow only the confirmed source | Remove only the confirmed source |
+| Probe inventory | Add after routing, using the probe runbook | Do not probe a model intentionally withheld from new users unless monitoring is intended | Remove and pin back |
 
-| Policy surface | Add behavior | Remove behavior |
-| --- | --- | --- |
-| Routing overlay | Add the exact ID to the intended envelope(s). This is the primary availability boundary. | Full retirement: delete it from both overlays. Policy-only narrowing: keep it and narrow the granting policy instead. |
-| `external_metering.model_policy_check` | Leave enabled. Praxis calls metering before forwarding, and metering returns the caller's explicit model allowlist. | Full retirement: no model-specific edit is normally needed because the overlay no longer routes it. Policy-only narrowing: this is the enforcement point for restricted users; keep it enabled and correct the relevant policy instead. |
-| Metering per-user/partner allowlists | Existing explicit lists do not automatically gain the new model. Add the exact ID only for cohorts intended to use it. No row/list means no per-user model restriction. | Full retirement: optionally append a replacement or scrub the ID from lists; overlay removal blocks access. Policy-only narrowing: keep approved existing users' rows and remove new/default grants; never silently rewrite rows. |
-| `quota_policy.allowed_over_limit_models` | Only add the model if it may run after the monthly dollar gate closes. Free hosted models usually do not need it because their cost is $0. | Remove the exact ID when decommissioning, unless another route variant is still intended. |
-| Monthly budget and QoS | No exemption by default. Budgeted paid traffic continues normally. Free hosted traffic must have a real zero-cost `model_pricing` row. | Keep zero-cost history. Do not make the removed model paid retroactively. |
-| Discount policy | Only for negotiated EnMaaS discounts/subsidies. Apply to exact IDs or the documented prefix rules. | Remove or replace rules only if the model or its treatment is being retired; preserve historical audit/report interpretation. |
-| MaaS CRD pairings | Conditional. The CRDs exist, but standalone EnMaaS primarily depends on Praxis overlays plus metering policy. Do not edit CRDs as a speculative substitute for routing. | Conditional. If the operating control plane confirms a MaaSModelRef/AuthPolicy/Subscription pairing is required, update it with the owner; otherwise leave CRDs out of the model-change checklist. |
-| External partner reconciliation | For a newly approved hosted free model with broad partner access, extend the reconciler so existing partner allowlists gain the exact ID. | Policy-only narrowing: change the reconciler so it no longer appends the ID to new lists. Full retirement: remove or replace entries in a deliberate migration, not by ad-hoc production SQL. |
-| Client defaults and docs | Update OpenCode/Codex/Claude harness docs only when users should select it. This is not an authorization boundary. | Remove it from defaults and docs when it stops working. |
-| Monitoring and exporters | Confirm the new model emits metering events under the exact ID and the dashboard's model filters work. | Check dashboards and exporters that hard-code a model or hosted/free classification. |
+## Review checklist
 
-### Concrete answers for Ergo and Astra
-
-**Ergo, hosted free**
-
-- Add to routing only after Curvebender confirms the provider/model ID and dialect support.
-- Give it the zero-cost `vllm` pricing row. That is what keeps hosted traffic from being charged as paid traffic.
-- Decide explicitly whether the external-partner cohort gets Ergo. If yes, extend the partner allowlist reconciler or use the admin/API allowlist path. If internal-only, do not.
-- Do not add it to `allowed_over_limit_models` unless its effective price is not actually zero.
-- No model-specific Prax policy filter edit is normally required.
-
-**Astra 6.3, paid frontier**
-
-- Add `gpt-6.3-astra` to the OpenAI routing candidate list if approved.
-- Leave it budgeted. It counts toward the user's existing monthly limit and the OpenAI/provider QoS path.
-- Add it to external partner allowlists only if those users are intended to spend on it.
-- Add it to `allowed_over_limit_models` only if Product explicitly permits post-budget use.
-- If LiteLLM or the deployed metering catalog does not carry its rate, update the catalog/refresh source before advertising it. Do not replace vendor pricing with a permanent zero or hand-authored rate.
-- No Prax filter list or global hardcoded supported-model enum normally exists to add; the overlay and metering policy are the controls.
-
-### DeepSeek: choose between policy-only narrowing and full retirement
-
-**Policy-only narrowing — users keep access**
-
-Use when the decision is “stop offering it broadly,” not “delete the model.”
-
-Keep DeepSeek in both routing envelopes, keep the `vllm` zero-cost pricing row active, and narrow the granting policy:
-
-- stop reconciler/default setup from adding `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017` to new partner lists or broad onboarding bundles;
-- keep explicitly approved existing users' rows intact;
-- remove it from intentionally curated new-client defaults and onboarding docs;
-- review quota over-limit and discount rules for broad/default grants;
-- verify a retained user can call it and a new/default user cannot; and
-- accept that `/v1/models` may still advertise it because discovery is global.
-
-**Full retirement — no user should call it**
-
-Use when DeepSeek should stop serving completely:
-
-- remove the exact ID from both routing envelopes;
-- remove it from any intentionally curated client defaults, onboarding docs, harness configs, and over-limit lists;
-- review partner allowlists, per-user restrictions, discount rules, and setup/onboarding documentation for remaining grants; and
-- mark the local pricing row `Deprecated: true` only when it should disappear from the dashboard price list, while keeping historical cost rows intact.
-
-Do not delete pricing history in either path. A separately reviewed partner migration is required if DeepSeek access is to be moved to a replacement model.
-
-## Policy checklist, condensed
-
-Before add, ask:
-
-- Is the model meant for everyone, an allowlist cohort, or nobody yet?
-- Is it paid and counted against the existing monthly budget?
-- Is it hosted/free and allowed to consume otherwise-unused capacity after budget close?
-- Are external partner allowlists already explicit?
-- Should it be accepted in `/v1/messages`, `/v1/chat/completions`, `/v1/responses`, or a restricted subset?
-- Does the model support the parameters, reasoning mode, and context the gateway will send?
-- Does the upstream have capacity and an egress authorization for EnMaaS?
-
-Before removing or narrowing access, ask:
-
-- Is this a full retirement, or only a removal from broad/default policies?
-- Which users should retain access, and where is that explicit?
-- Is there a per-user or partner allowlist we must preserve rather than delete?
-- Should `/v1/models` still advertise it, or does the change require overlay removal?
-- Is it still in any dashboard/default client bundle?
-- Do we deprecate the price row, or keep it active because retained users still run it?
-- Do we need a break-glass exception or a named substitute?
-
-## Verification record
-
-Attach this record to the enabling PR or change ticket:
-
-```text
-Model ID:
-Class: hosted-free / frontier / retired
-Owner and provider contact:
-Routing PRs/commits:
-Metering/pricing PRs/commits:
-Applied to stages:
-Applied to production:
-/v1/models OpenAI envelope result:
-/v1/models Anthropic envelope result:
-Synthetic request result:
-Metering event and cost result:
-Partner allowlist result:
-Rollback procedure tested or reviewed:
-```
-
-## Known drift and safety checks in December 2026
-
-- The manifests in this repository historically drifted from live production. Do not trust `rendered/prod/enmaas.yaml` as proof of what is routed right now.
-- Local command-line access used for enmaas namespace inspection may lack `get`/`list` permissions. If you cannot read the effective overlay, do not apply a change and hope; ask the owner holding the live deployment context.
-- Live discovery has included models absent from an older committed overlay, such as `gpt-6.3-astra`. That is a signal that the deployed generation is newer than the snapshot, or that it was changed out-of-band and needs reconciliation.
-- Use `/v1/models` and an approved synthetic request as evidence. Do not rely on a config diff alone.
-
-## Reviewers should challenge
-
-- Exact model IDs guessed from a friendly name
-- Hosted model added without a `vllm` zero-cost row
-- Frontier model given `$0` or missing from paid pricing
-- One envelope updated but not the other
-- A new provider credential represented as merely an overlay candidate
-- Pricing row deleted instead of deprecated
-- Partner access silently expanded
-- “Available upstream” described as “approved by EnMaaS”
-- Production verification performed on an unrelated stage key or endpoint
+- Exact model ID came from the provider/catalog, not a friendly name
+- Curvebender verification happened through the VPN-documented proxy or prod pod—not stage
+- `model_pricing` contained the zero-cost row **before** routing went live
+- `make generate-model-catalog` ran and the committed catalog is current
+- Metering service restarted after the model catalog changed
+- Intended role was granted; restricted roles were not changed accidentally
+- Safety Net treatment is explicit, not inherited accidentally
+- Paid model is not given a false zero-price row
+- Frontier model has nonzero pricing and usage cost
+- `/v1/models` was verified in every routed envelope
+- Existing files were not hand-edited to bypass generated catalog checks
+- Production validation used the approved key path, not casual production minting
+- The enabling ticket/PR records who approved the role grants and Safety Net change

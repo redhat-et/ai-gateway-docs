@@ -265,6 +265,55 @@ Implications:
 
 `/api/v1/admin/pricing/refresh` re-seeds from the pricing refresh path in the metering service. Treat it as a production action, report the source and changed models, and require the usual approval.
 
+## Policy impact matrix
+
+A model addition is not complete just because inference works. Check every policy surface instead of assuming one global allowlist contains all models.
+
+| Policy surface | Add behavior | Remove behavior |
+| --- | --- | --- |
+| Routing overlay | Add the exact ID to the intended envelope(s). This is the primary availability boundary. | Delete it from both overlays, or it may remain callable in one dialect. |
+| `external_metering.model_policy_check` | Leave enabled. Praxis calls metering before forwarding, and metering returns the caller's explicit model allowlist. | No model-specific edit is normally needed. The overlay no longer routes it. |
+| Metering per-user/partner allowlists | Existing explicit lists do not automatically gain the new model. Add the exact ID only for cohorts intended to use it. No row/list means no per-user model restriction. | Overlay removal blocks access. Optionally append a replacement or scrub the ID from lists. Never silently rewrite rows without backup/audit and approval. |
+| `quota_policy.allowed_over_limit_models` | Only add the model if it may run after the monthly dollar gate closes. Free hosted models usually do not need it because their cost is $0. | Remove the exact ID when decommissioning, unless another route variant is still intended. |
+| Monthly budget and QoS | No exemption by default. Budgeted paid traffic continues normally. Free hosted traffic must have a real zero-cost `model_pricing` row. | Keep zero-cost history. Do not make the removed model paid retroactively. |
+| Discount policy | Only for negotiated EnMaaS discounts/subsidies. Apply to exact IDs or the documented prefix rules. | Remove or replace rules only if the model or its treatment is being retired; preserve historical audit/report interpretation. |
+| MaaS CRD pairings | Conditional. The CRDs exist, but standalone EnMaaS primarily depends on Praxis overlays plus metering policy. Do not edit CRDs as a speculative substitute for routing. | Conditional. If the operating control plane confirms a MaaSModelRef/AuthPolicy/Subscription pairing is required, update it with the owner; otherwise leave CRDs out of the model-change checklist. |
+| External partner reconciliation | For a newly approved hosted free model with broad partner access, extend the reconciler so existing partner allowlists gain the exact ID. | Remove or replace entries in a deliberate migration, not by ad-hoc production SQL. |
+| Client defaults and docs | Update OpenCode/Codex/Claude harness docs only when users should select it. This is not an authorization boundary. | Remove it from defaults and docs when it stops working. |
+| Monitoring and exporters | Confirm the new model emits metering events under the exact ID and the dashboard's model filters work. | Check dashboards and exporters that hard-code a model or hosted/free classification. |
+
+### Concrete answers for Ergo and Astra
+
+**Ergo, hosted free**
+
+- Add to routing only after Curvebender confirms the provider/model ID and dialect support.
+- Give it the zero-cost `vllm` pricing row. That is what keeps hosted traffic from being charged as paid traffic.
+- Decide explicitly whether the external-partner cohort gets Ergo. If yes, extend the partner allowlist reconciler or use the admin/API allowlist path. If internal-only, do not.
+- Do not add it to `allowed_over_limit_models` unless its effective price is not actually zero.
+- No model-specific Prax policy filter edit is normally required.
+
+**Astra 6.3, paid frontier**
+
+- Add `gpt-6.3-astra` to the OpenAI routing candidate list if approved.
+- Leave it budgeted. It counts toward the user's existing monthly limit and the OpenAI/provider QoS path.
+- Add it to external partner allowlists only if those users are intended to spend on it.
+- Add it to `allowed_over_limit_models` only if Product explicitly permits post-budget use.
+- If LiteLLM or the deployed metering catalog does not carry its rate, update the catalog/refresh source before advertising it. Do not replace vendor pricing with a permanent zero or hand-authored rate.
+- No Prax filter list or global hardcoded supported-model enum normally exists to add; the overlay and metering policy are the controls.
+
+### When removing DeepSeek
+
+At minimum, remove the model ID from both routing envelopes and remove it from any intentionally curated client defaults. Then review all exact-ID lists:
+
+- partner-user allowlists;
+- quota over-limit lists;
+- per-user model restrictions;
+- discount rules;
+- setup/onboarding documentation;
+- explicit EnMaaS harness configs.
+
+Do not delete pricing history merely to make DeepSeek disappear from the dashboard. Set the local pricing row to `Deprecated: true` instead. If a partner migration is approved, do that as a separately reviewed migration with before/after row counts and audit events.
+
 ## Policy checklist, condensed
 
 Before add, ask:

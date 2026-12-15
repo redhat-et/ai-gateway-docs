@@ -12,7 +12,7 @@ How to add or remove a model from EnMaaS without breaking routing, `/v1/models`,
 | --- | --- | --- | --- |
 | Hosted, free | GLM 5.3, Muse Spark Open, Inkling 2 Small, Ergo | $0 in `model_pricing` | IBM Curvebender / LiteLLM (`cb-glm`) |
 | Frontier, budgeted | GPT-6.3 Astra, Claude, Gemini | Paid, monthly budget enforced | OpenAI, Vertex AI |
-| Retired | DeepSeek after removal | Keep rates for history; hide from selectors | Was Curvebender |
+| Retained but policy-limited | DeepSeek when existing users keep access | Keep routing/pricing; narrow new/default access | IBM Curvebender / LiteLLM |
 
 "Hosted" in the dashboard and cost queries means `provider` is `vllm` or `qwen` in `model_pricing`. It is not inferred from the rate being `$0`.
 
@@ -216,7 +216,39 @@ For a new upstream:
 
 For a new Gemini or other path-limited model, set `paths` explicitly. For example, Gemini on Vertex serves Chat Completions but does not offer a Responses endpoint.
 
-## Removing a model, for example DeepSeek
+## Policy-only removal — retain existing users
+
+Use this when a model must disappear from broad/default access but remain available to a defined cohort, for example DeepSeek. Do **not** treat this like a decommission.
+
+Example goal: “New or default EnMaaS users should not get DeepSeek, but existing approved users should keep it.”
+
+1. **Keep routing**
+   - Leave the exact ID in `praxis-routing-openai` and `praxis-routing-unified`.
+   - Do not remove the upstream cluster, credential, or provider allowance.
+   - Do not deprecate the `model_pricing` row.
+2. **Remove broad/default grants**
+   - Stop any reconciler or template from adding the ID to new partner allowlists.
+   - Remove it from default access bundles, onboarding docs, harness defaults, discount rules, and quota over-limit lists if those were the thing granting broad access.
+   - If the “default policy” is a MaaS subscription/CRD bundle used by the owner, narrow it there, but only after confirming it is really the enforcement source.
+3. **Preserve explicit/grandfathered access**
+   - Inventory every exact-ID match in `partner_user_model_allowlists`, per-user restrictions, quota policy, and subscription/CRD references.
+   - Keep approved existing users' entries unchanged.
+   - Do **not** delete rows merely because the model is no longer the broad default.
+   - If access must migrate to a replacement model, do that as a deliberate, audited migration with an owner, deadline, and rollback.
+4. **Handle the discovery gap**
+   - EnMaaS `/v1/models` is a global catalog from the routing overlay, not a per-user entitlement view.
+   - Removing DeepSeek from an allowlist can stop a restricted user from **calling** it, but does not necessarily hide it from `/v1/models`.
+   - To hide it from all clients, remove the routing candidate. That is a full retirement, not policy-only narrowing.
+5. **Verify both sides of the change**
+   - An existing approved/restricted user can still call DeepSeek.
+   - A new/default user is denied when they call it, or receives no allowlist entry if the broad default was the only grant.
+   - Dashboard pricing, `usage_events`, and quota accounting continue to use the exact same ID.
+
+If it is not possible to identify a broad default policy and an explicit existing-user set, stop and ask for the exact policy owner before editing. Creating restricted rows for every user to emulate a withdrawn default can accidentally revoke access or expand it.
+
+## Full retirement, for example DeepSeek when it must stop completely
+
+Use this only when no users should call the model anymore.
 
 1. **Remove reachability**
    - Delete the exact routing candidate from `praxis-routing-openai` and `praxis-routing-unified`.
@@ -271,14 +303,14 @@ A model addition is not complete just because inference works. Check every polic
 
 | Policy surface | Add behavior | Remove behavior |
 | --- | --- | --- |
-| Routing overlay | Add the exact ID to the intended envelope(s). This is the primary availability boundary. | Delete it from both overlays, or it may remain callable in one dialect. |
-| `external_metering.model_policy_check` | Leave enabled. Praxis calls metering before forwarding, and metering returns the caller's explicit model allowlist. | No model-specific edit is normally needed. The overlay no longer routes it. |
-| Metering per-user/partner allowlists | Existing explicit lists do not automatically gain the new model. Add the exact ID only for cohorts intended to use it. No row/list means no per-user model restriction. | Overlay removal blocks access. Optionally append a replacement or scrub the ID from lists. Never silently rewrite rows without backup/audit and approval. |
+| Routing overlay | Add the exact ID to the intended envelope(s). This is the primary availability boundary. | Full retirement: delete it from both overlays. Policy-only narrowing: keep it and narrow the granting policy instead. |
+| `external_metering.model_policy_check` | Leave enabled. Praxis calls metering before forwarding, and metering returns the caller's explicit model allowlist. | Full retirement: no model-specific edit is normally needed because the overlay no longer routes it. Policy-only narrowing: this is the enforcement point for restricted users; keep it enabled and correct the relevant policy instead. |
+| Metering per-user/partner allowlists | Existing explicit lists do not automatically gain the new model. Add the exact ID only for cohorts intended to use it. No row/list means no per-user model restriction. | Full retirement: optionally append a replacement or scrub the ID from lists; overlay removal blocks access. Policy-only narrowing: keep approved existing users' rows and remove new/default grants; never silently rewrite rows. |
 | `quota_policy.allowed_over_limit_models` | Only add the model if it may run after the monthly dollar gate closes. Free hosted models usually do not need it because their cost is $0. | Remove the exact ID when decommissioning, unless another route variant is still intended. |
 | Monthly budget and QoS | No exemption by default. Budgeted paid traffic continues normally. Free hosted traffic must have a real zero-cost `model_pricing` row. | Keep zero-cost history. Do not make the removed model paid retroactively. |
 | Discount policy | Only for negotiated EnMaaS discounts/subsidies. Apply to exact IDs or the documented prefix rules. | Remove or replace rules only if the model or its treatment is being retired; preserve historical audit/report interpretation. |
 | MaaS CRD pairings | Conditional. The CRDs exist, but standalone EnMaaS primarily depends on Praxis overlays plus metering policy. Do not edit CRDs as a speculative substitute for routing. | Conditional. If the operating control plane confirms a MaaSModelRef/AuthPolicy/Subscription pairing is required, update it with the owner; otherwise leave CRDs out of the model-change checklist. |
-| External partner reconciliation | For a newly approved hosted free model with broad partner access, extend the reconciler so existing partner allowlists gain the exact ID. | Remove or replace entries in a deliberate migration, not by ad-hoc production SQL. |
+| External partner reconciliation | For a newly approved hosted free model with broad partner access, extend the reconciler so existing partner allowlists gain the exact ID. | Policy-only narrowing: change the reconciler so it no longer appends the ID to new lists. Full retirement: remove or replace entries in a deliberate migration, not by ad-hoc production SQL. |
 | Client defaults and docs | Update OpenCode/Codex/Claude harness docs only when users should select it. This is not an authorization boundary. | Remove it from defaults and docs when it stops working. |
 | Monitoring and exporters | Confirm the new model emits metering events under the exact ID and the dashboard's model filters work. | Check dashboards and exporters that hard-code a model or hosted/free classification. |
 
@@ -301,18 +333,31 @@ A model addition is not complete just because inference works. Check every polic
 - If LiteLLM or the deployed metering catalog does not carry its rate, update the catalog/refresh source before advertising it. Do not replace vendor pricing with a permanent zero or hand-authored rate.
 - No Prax filter list or global hardcoded supported-model enum normally exists to add; the overlay and metering policy are the controls.
 
-### When removing DeepSeek
+### DeepSeek: choose between policy-only narrowing and full retirement
 
-At minimum, remove the model ID from both routing envelopes and remove it from any intentionally curated client defaults. Then review all exact-ID lists:
+**Policy-only narrowing — users keep access**
 
-- partner-user allowlists;
-- quota over-limit lists;
-- per-user model restrictions;
-- discount rules;
-- setup/onboarding documentation;
-- explicit EnMaaS harness configs.
+Use when the decision is “stop offering it broadly,” not “delete the model.”
 
-Do not delete pricing history merely to make DeepSeek disappear from the dashboard. Set the local pricing row to `Deprecated: true` instead. If a partner migration is approved, do that as a separately reviewed migration with before/after row counts and audit events.
+Keep DeepSeek in both routing envelopes, keep the `vllm` zero-cost pricing row active, and narrow the granting policy:
+
+- stop reconciler/default setup from adding `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017` to new partner lists or broad onboarding bundles;
+- keep explicitly approved existing users' rows intact;
+- remove it from intentionally curated new-client defaults and onboarding docs;
+- review quota over-limit and discount rules for broad/default grants;
+- verify a retained user can call it and a new/default user cannot; and
+- accept that `/v1/models` may still advertise it because discovery is global.
+
+**Full retirement — no user should call it**
+
+Use when DeepSeek should stop serving completely:
+
+- remove the exact ID from both routing envelopes;
+- remove it from any intentionally curated client defaults, onboarding docs, harness configs, and over-limit lists;
+- review partner allowlists, per-user restrictions, discount rules, and setup/onboarding documentation for remaining grants; and
+- mark the local pricing row `Deprecated: true` only when it should disappear from the dashboard price list, while keeping historical cost rows intact.
+
+Do not delete pricing history in either path. A separately reviewed partner migration is required if DeepSeek access is to be moved to a replacement model.
 
 ## Policy checklist, condensed
 
@@ -326,12 +371,14 @@ Before add, ask:
 - Does the model support the parameters, reasoning mode, and context the gateway will send?
 - Does the upstream have capacity and an egress authorization for EnMaaS?
 
-Before remove, ask:
+Before removing or narrowing access, ask:
 
-- Do we first need a date, communication, and client-default migration?
-- Which users have explicit allowlists naming the model?
+- Is this a full retirement, or only a removal from broad/default policies?
+- Which users should retain access, and where is that explicit?
+- Is there a per-user or partner allowlist we must preserve rather than delete?
+- Should `/v1/models` still advertise it, or does the change require overlay removal?
 - Is it still in any dashboard/default client bundle?
-- Do we deprecate the price row but retain history?
+- Do we deprecate the price row, or keep it active because retained users still run it?
 - Do we need a break-glass exception or a named substitute?
 
 ## Verification record

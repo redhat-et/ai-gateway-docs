@@ -9,6 +9,8 @@ How to add or remove a model in EnMaaS without breaking routing, `/v1/models`, m
 > - [Model access rollout](https://github.com/redhat-et/EnMaaS-opps/blob/main/docs/operations/model-access-rollout.md) — catalog, roles, `Default`, `Platform admins`, and Safety Net policy
 > - [Adding or removing an inference-probe model](https://github.com/redhat-et/EnMaaS-opps/blob/main/docs/adding-probe-models.md) — synthetic monitoring after routing works
 >
+> All `pricetag-metering` paths in this guide refer to branch `main`. The repository default is now `v2`, which does not contain them. Do not open pricing-path implementation PRs against `v2`.
+>
 > The repository can drift from live production. If the live catalog or model-access control plane differs from the committed source, stop and reconcile before adding the next model.
 >
 > Never paste or commit provider credentials. Use the normal AppSRE/EnMaaS production path and stage/dogfood validation where it is valid for that provider.
@@ -30,11 +32,11 @@ How to add or remove a model in EnMaaS without breaking routing, `/v1/models`, m
 | Public routing and gateway `/v1/models` | `EnMaaS-opps/base/projects/enmaas/routing-overlays.yaml` | Add/remove the exact routing candidate and its `catalog` envelope |
 | Metering model catalog | `EnMaaS-opps/base/projects/enmaas/model-catalog.yaml` | Regenerate with `make generate-model-catalog`; do not hand-edit |
 | Upstream clusters and credentials | `EnMaaS-opps/base/projects/enmaas/praxis-config.template.yaml` | Add a cluster only for a genuinely new upstream or credential |
-| Hosted local pricing | `pricetag-metering/internal/pricing/pricing.go` | Add/deprecate a `LocalPrices()` row and keep its parity test in sync |
-| Pricing display and cost | `pricetag-metering/internal/storage/postgres.go` | Usually no code change; add/deprecate the `model_pricing` row |
-| Dashboard pricing modal | `pricetag-metering/internal/handler/pricing.go` and `internal/dashboard/*.html` | Usually no change |
+| Hosted local pricing | `pricetag-metering/internal/pricing/pricing.go` (branch `main`) | Add/deprecate a `LocalPrices()` row and keep its parity test in sync |
+| Pricing display and cost | `pricetag-metering/internal/storage/` (branch `main`) | Usually no code change; add/deprecate the `model_pricing` row |
+| Dashboard pricing modal | `pricetag-metering/internal/handler/pricing.go` (branch `main`) and `internal/dashboard/*.html` (also branch `main`) | Usually no change |
 | Model-access roles | Metering service admin UI/API and `model_access_*` tables | Add the model to `Default`, `Platform admins`, or another intentionally granted role |
-| Safety Net / post-cap | Metering `quota_policy.allowed_over_limit_models` | Add zero-cost IDs only if post-cap access is intended and verified |
+| Safety Net / post-cap | Metering `quota_policy.allowed_over_limit_models` | Verify `$0` models are already present (auto-derived); add explicitly only to align the admin-visible list |
 | Partner restrictions | `partner_user_model_allowlists` in metering DB | Only if that legacy compatibility path is still in use; do not assume new models arrive there automatically |
 | Client docs/configs | `redhat-et/ai-gateway-docs`, EnMaaS harness configs | Optional; never authorization |
 
@@ -53,7 +55,7 @@ Confirm:
 - Whether it accepts text only or text + image
 - Supported envelopes: Chat Completions, Responses, Anthropic Messages
 - Whether it emits reasoning tokens and its output/context limits
-- Whether external partner users should get it
+- Whether external partner users should get it (default: no; `Default` + `Platform admins` only)
 - Curvebender confirms the shared `CB_LITELLM_API_KEY` can reach it
 
 **Stage will not prove Ergo end-to-end.** The Curvebender upstream is not reachable from EnMaaS stage and rejects stage egress with an nginx-style HTTP 403. Validate the upstream using the VPN-proxy preflight from the runbook, or from a prod pod that has the approved egress path. Do not report “works” based on an nginx 403.
@@ -67,7 +69,7 @@ Add the same exact ID to both overlays unless the owner confirms otherwise:
 ```json
 {
   "kind": "inference_model",
-  "name": "<exact-model-id>",
+  "name": "rits/Amazon-FMR/Ergo",
   "site": "enmaas",
   "cluster": "cb-glm",
   "catalog": ["openai"],
@@ -80,7 +82,7 @@ and, for the unified/Anthropic envelope:
 ```json
 {
   "kind": "inference_model",
-  "name": "<exact-model-id>",
+  "name": "rits/Amazon-FMR/Ergo",
   "site": "enmaas",
   "cluster": "cb-glm",
   "catalog": ["anthropic"],
@@ -105,7 +107,8 @@ python3 scripts/test_render_integrity.py prod stage int
 Verify:
 
 - The routing candidate appears in both rendered ConfigMaps.
-- `enmaas-model-catalog` contains the exact model ID for each intended envelope.
+- Candidate counts are `praxis-routing-openai` 31 → 32 and `praxis-routing-unified` 13 → 14.
+- `enmaas-model-catalog` contains `rits/Amazon-FMR/Ergo` in both `enmaas-openai` and `enmaas-anthropic`.
 - No unrelated rendered files changed.
 
 The metering catalog is generated from the routing overlays. If it is stale, `/v1/models` can look correct while model-access enforcement returns `403 model_not_allowed`.
@@ -118,7 +121,7 @@ The current runbook documents the repair-before-launch step: insert the exact ID
 
 The durable guard is also code:
 
-1. Add the exact ID to `LocalPrices()` in `pricetag-metering/internal/pricing/pricing.go`.
+1. Add the exact ID to `LocalPrices()` in `pricetag-metering/internal/pricing/pricing.go` (branch `main`).
 2. Update `TestLocalPrices_OpenRouterParity` in the same change.
 3. Confirm the deployed metering image contains that code before relying on source-managed seeding.
 
@@ -128,18 +131,20 @@ Do not add Ergo to `LocalListPrices()` merely to give it a “savings” column;
 
 Follow [Model access rollout](https://github.com/redhat-et/EnMaaS-opps/blob/main/docs/operations/model-access-rollout.md).
 
+For the known enablement sequence, see [EnMaaS-opps issue #84](https://github.com/redhat-et/EnMaaS-opps/issues/84).
+
 Routing and the generated catalog make the model known, but they do not grant it to every role:
 
 - Add the exact ID to `Default`, `Platform admins`, or another intentionally selected role through the admin UI/API. The role’s model list is a snapshot, not an automatic consequence of routing.
 - Confirm restricted roles do not accidentally receive it.
-- If the model should remain behind post-budget policy but is `$0`, ensure the exact ID is present in `quota_policy.allowed_over_limit_models` as the Safety Net list. The runtime may derive zero-cost models from `model_pricing`, but the explicit list keeps the admin-visible policy aligned.
+- Verify the zero-cost automatic Safety Net entry for `rits/Amazon-FMR/Ergo` is already present; do not hand-add a duplicate. If the admin-visible list needs explicit alignment, add it deliberately with an approver.
 - If legacy partner allowlists remain enabled for the target cohort, decide whether to widen them. Do not append a paid model broadly merely because the catalog now contains it.
 - The static `enmaas-model-catalog` ConfigMap must contain the model, and the metering service must be restarted after it changes so its mounted catalog is re-read.
 
 ### 6. Deploy and validate
 
 - Apply the scoped routing ConfigMaps, not an unrelated rendered whole namespace.
-- Wait for the overlay watcher and check the Praxis logs for the expected candidate count.
+- Check the overlay watcher: OpenAI `candidate_count=32`; unified `candidate_count=14`.
 - Apply the generated `enmaas-model-catalog`, then restart `deployment/metering-service`.
 - Confirm `/v1/models` in each offered envelope.
 - Run one approved request per envelope.
@@ -280,7 +285,7 @@ Behavior:
 | Generated model catalog | Regenerate with `make generate-model-catalog` | Keep only if model remains callable | Regenerate so it disappears |
 | Metering service | Restart after catalog ConfigMap change | Restart only if catalog changed | Restart after removal |
 | Model-access roles (`Default`, `Platform admins`, etc.) | Grant intentionally | Remove from broad/default roles; retain in explicit roles | Remove from all intended roles |
-| Safety Net `allowed_over_limit_models` | Add only for approved post-cap access, typically zero-cost models | Preserve only if retained access requires it | Remove unless a break-glass exception remains |
+| Safety Net `allowed_over_limit_models` | Verify `$0` models are already present (auto-derived); add explicitly only to align the admin-visible list | Preserve only if retained access requires it | Remove unless a break-glass exception remains |
 | Partner allowlists | Use only if that legacy compatibility path applies | Preserve explicit grants; stop adding broad defaults | Remove/migrate via audited process |
 | Discounts | Use only for EnMaaS negotiated treatment | Preserve or remove intentionally | Remove or replace with audit awareness |
 | MaaS/CRDs | Do not edit speculatively; confirm enforcement source first | Narrow only the confirmed source | Remove only the confirmed source |
